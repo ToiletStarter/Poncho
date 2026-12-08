@@ -1,0 +1,58 @@
+{
+  "Version": "2.1.0-rc.3",
+  "GeneratedUTC": "2026-12-08T04:21:57.933555+00:00",
+  "SourceHash": "8aef43a9edd67008f4d3152695294ce5d1cbe1b1af159e53c70c21015a633fed",
+  "Modules": 20,
+  "Local": {
+    "Passed": true,
+    "Command": "python tools/ci.py --compiler <compiler> --require-compiler",
+    "StagesPassed": 80,
+    "CompiledFiles": 62,
+    "PythonTests": 13,
+    "IntegratedCoreFixtures": {
+      "Passed": 92,
+      "Failed": 0
+    },
+    "ModelFixture": {
+      "Samples": 92,
+      "Widgets": 143,
+      "PaletteTokens": 21,
+      "CursorEnabled": true,
+      "InfoOnly": true,
+      "MinimizedReloadRestored": true,
+      "OwnedCleanup": true
+    }
+  },
+  "Native": {
+    "Status": "pending final integrated execution",
+    "PhysicalRightShift": "unresolved until actual event-path acceptance",
+    "Pixels": "pending current-generation inspection"
+  },
+  "Review": {
+    "BoundedLifecycle": "two P2 findings reproduced and fixed with RED/GREEN tests",
+    "CodeRabbit": "pending actual PR review; configuration is not review proof"
+  },
+  "Publication": {
+    "Repository": "https://github.com/ToiletStarter/Poncho",
+    "Branch": "feat/qol-polish",
+    "State": "development candidate; no release tag"
+  },
+  "Artifacts": {
+    "dist/Poncho.luau": {
+      "SHA256": "55c9f59997a4546c454424a9cb5030dcc275e9d1abaec9fff9533ae7fe549560",
+      "Bytes": 395852
+    },
+    "dist/PonchoContracts.luau": {
+      "SHA256": "19625ba4b38909b450700bcb5a38d597d9079a33f2a34e4e7097b2ac4c71636e",
+      "Bytes": 591174
+    },
+    "examples/Model.luau": {
+      "SHA256": "d82f6a1c0500b330bf70372a5c517916eeb41687e9a678209c9883d7c69bbdb2",
+      "Bytes": 32478
+    },
+    "examples/Showcase.luau": {
+      "SHA256": "52dacf43ce45657027f6ef73af9d0a0018c814178b5059cf4024fda132212ae8",
+      "Bytes": 7065
+    }
+  }
+}

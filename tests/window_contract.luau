@@ -1,0 +1,108 @@
+return function(Poncho, context)
+    local function withWindow(callback)
+        local ui = Poncho.new({Name = "PonchoNavigationContract", ConfigNamespace = "navigation_contract", AutoLoad = false, AutoSave = false, Intro = false, DisableAnimations = true, SessionKey = false})
+        if context.prepare then context.prepare(ui) end
+        local window = ui:CreateWindow({Id = "navigation", Title = "Poncho", Navigation = "Sidebar", Size = UDim2.fromOffset(760, 580)})
+        local first = window:Tab({Name = "Overview"})
+        local second = window:Tab({Name = "Controls"})
+        second:Section({Name = "Values"}):Toggle({Name = "Enabled", Flag = "nav.enabled"})
+        local ok, detail = xpcall(function() callback(ui, window, first, second) end, debug.traceback)
+        ui:Unload()
+        assert(ok, detail)
+    end
+
+    context.test("sidebar navigation reserves measured content and preserves selection", function()
+        withWindow(function(ui, window, first, second)
+            assert(window.Sidebar and window.Sidebar.Visible, "sidebar shell was not created")
+            assert(window.EffectiveNavigation == "Sidebar", "sidebar navigation was ignored")
+            assert(window.TabScroller.Parent == window.Sidebar, "tabs were not moved into sidebar ownership")
+            assert(window.Body.Position.X.Offset >= window.SidebarWidth + 20, "content overlaps the sidebar")
+            second:Select(true)
+            assert(window.ActiveTab == second and second.Page.Visible and not first.Page.Visible)
+            assert(window:SetNavigation("Tabs"))
+            assert(window.EffectiveNavigation == "Tabs" and not window.Sidebar.Visible)
+            assert(window.ActiveTab == second and second.Page.Visible)
+            assert(window.TabScroller.Parent == window.Tabbar)
+            assert(window:SetNavigation("broken") == false)
+        end)
+    end)
+
+    context.test("sidebar falls back on narrow widths and returns without control churn", function()
+        withWindow(function(ui, window, _, second)
+            second:Select(true)
+            local count = #ui.Widgets
+            window.LogicalSize = Vector2.new(420, 580)
+            window:Refresh()
+            assert(window.EffectiveNavigation == "Tabs" and window.Body.Position.X.Offset == 12)
+            window.LogicalSize = Vector2.new(760, 580)
+            window:Refresh()
+            assert(window.EffectiveNavigation == "Sidebar" and #ui.Widgets == count)
+            assert(window.ActiveTab == second and second.Page.Visible)
+            window:SetVisible(false, true)
+            window:SetVisible(true, true)
+            assert(window.Body.Position == window.BodyOrigin, "show reset the sidebar body geometry")
+            window:SetMinimized(true, true)
+            assert(not window.Sidebar.Visible)
+            window:SetMinimized(false, true)
+            assert(window.Sidebar.Visible)
+        end)
+    end)
+
+    context.test("layout primitives honor initial style and bound text measurement work", function()
+        withWindow(function(ui, window)
+            ui:SetStyle({BorderIntensity = 0.4, CornerRadius = 0})
+            local frame = Instance.new("Frame")
+            frame.Parent = window.Root
+            local stroke = ui.Layout:Stroke(frame, "Stroke", 0.5)
+            assert(math.abs(stroke.Transparency - 0.8) < 0.001, "new stroke ignored initial border intensity")
+            local corner = ui.Layout:Round(frame)
+            ui:SetStyle({CornerRadius = 8})
+            assert(corner.CornerRadius.Offset == 8, "corners created at zero radius cannot be restyled")
+            ui.Layout:Measure("cached measurement", 12)
+            local before = ui.Layout:Snapshot()
+            ui.Layout:Measure("cached measurement", 12)
+            local after = ui.Layout:Snapshot()
+            assert(after.CacheHits == before.CacheHits + 1 and after.Measurements == before.Measurements)
+            for index = 1, 270 do ui.Layout:Measure("bounded measurement " .. index, 12) end
+            assert(ui.Layout:Snapshot().CacheEntries <= 256, "text measurement cache is unbounded")
+        end)
+    end)
+
+    context.test("theme imports validate the whole patch before changing colors", function()
+        withWindow(function(ui)
+            local values = {Window = "#FFFFFF", Surface = "#FFFFFF", Text = "#FFFFFF", Accent = "#FFFFFF"}
+            local last
+            for name in pairs(values) do last = name end
+            values[last] = "not-a-color"
+            local before = ui:GetTheme()
+            assert(ui:SetTheme(values) == false)
+            local after = ui:GetTheme()
+            for name, value in pairs(before) do assert(after[name] == value, "invalid theme partially changed " .. name) end
+        end)
+    end)
+
+    context.test("theme transactions notify each observer once and skip unchanged colors", function()
+        withWindow(function(ui)
+            local calls = 0
+            local scope = ui:CreateScope()
+            for _ = 1, 20 do scope:Give(ui.Theme.Changed:Connect(function() calls += 1 end)) end
+            assert(ui.Theme:SetPreset("Warm", true))
+            task.wait()
+            assert(calls == 20, "theme preset fanned out one render per role")
+            assert(ui.Theme:SetPreset("Warm", true))
+            task.wait()
+            assert(calls == 20, "unchanged theme generated redundant notifications")
+        end)
+    end)
+
+    context.test("graphite appearance configures one coherent theme and density", function()
+        withWindow(function(ui)
+            assert(ui:SetAppearance("Graphite"))
+            assert(ui.Theme.Preset == "Graphite" and ui.Style.Density == "Compact")
+            assert(ui.Style.CornerRadius >= 4 and ui.Style.CornerRadius <= 10)
+            local before = ui:GetTheme().Window
+            assert(ui:SetAppearance("missing") == false)
+            assert(ui:GetTheme().Window == before)
+        end)
+    end)
+end

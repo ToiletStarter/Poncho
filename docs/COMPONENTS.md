@@ -1,0 +1,72 @@
+# Components and public facades
+
+This page describes the public library facade implemented by `src/Core.luau` and the optional owned UI helpers implemented by `src/Extras.luau`. It is an API map, not proof that every feature has passed native-input or visual acceptance; see [testing and evidence](TESTING.md) and [development status](STATUS.md).
+
+## Library facade
+
+Create a library with `Poncho.new(options)`. A library owns its GUI, windows, widgets, runtime jobs, input bindings, popups, and extras. Calling `Unload()` tears down that ownership scope; it is the supported cleanup path.
+
+| Facade | Purpose |
+| --- | --- |
+| `CreateWindow(options)` / `CreateSubWindow(options)` | Create an owned window. Windows expose tabs and sections through their returned handles. |
+| `SetVisible(boolean)` | Shows or hides owned windows and notification UI. Hiding also closes owned popups and cancels captures and drags. |
+| `SetToggleKey(binding)` | Replaces the library visibility binding after parsing it through Poncho input handling. |
+| `GetWidget(flag)`, `GetFlag(flag)`, `SetFlag(flag, value, silent)`, `OnFlagChanged(flag, callback)` | Work with a live flagged widget and its validated value. Unknown or destroyed flags are rejected. |
+| `CreateScope()` / `OnUnload(callback)` | Attach consumer-owned handles, tasks, or cleanup to the library lifetime. |
+| `RegisterWidget(name, constructor)` | Registers a custom widget factory. The factory must return a real handle; construction failure rolls back adopted owned resources. |
+| `RegisterContextAction(name, callback, options)` | Adds an owned context action and returns an idempotent removal token. |
+| `Notify(options)`, `Confirm(options)`, `Warn(options)` | Create owned toast and confirmation UI. |
+| `SetTheme(values)`, `SetAppearance(name)`, `SetStyle(values)` | Change the palette, appearance preset, and bounded style values. |
+| `SaveConfig`, `LoadConfig`, `SetAutoload`, `ClearAutoload`, `CopyConfig`, `ImportConfig` | Persist and restore validated UI values and metadata through the configured executor adapter. |
+| `Animate`, `Sequence`, `Spring`, `Parallax`, `Orbit` | Create UI or viewport-owned animation controllers. Cancel or destroy returned controllers when their lifetime should end early. |
+| `Capabilities()`, `Asset(path)`, `Snapshot()` | Report adapter capabilities, resolve a permitted local asset, or return bounded library diagnostics. |
+
+`Poncho.new` replaces the prior session only when its configured `SessionKey` names one. `SessionKey = false` intentionally disables that replacement. The facade does not grant ownership over unrelated game UI, remotes, movement, cameras, or anti-cheat state.
+
+## Owned extras
+
+Core exposes extras through small wrappers so callers do not need to require `Extras` directly. Each successful extra is owned by the library and returns a handle with `Destroy()`; destroying the library destroys the extra as well.
+
+| Core wrapper | Handle role | Useful handle methods |
+| --- | --- | --- |
+| `SetCursor(options)` | Custom cursor over eligible Poncho-owned UI. Calling it again replaces the previous cursor; `SetCursor(false)` removes it. | `Update(point)`, `SetVisible(boolean)`, `Destroy()` |
+| `CreateWatermark(options)` | Positionable text watermark. | `SetText`, `SetBrand`, `SetVersion`, `SetPosition`, `SetVisible`, `Refresh`, `Destroy` |
+| `CreateKeybindList(options)` | Live list of eligible Poncho toggle/keybind widgets. | `Snapshot`, `Refresh`, `SetVisible`, `Destroy` |
+| `CreateDevTools(tab, options)` | A Poncho tab/subtab section for bounded diagnostics and owned-UI inspection. | `Refresh`, `SetInspect`, `Destroy` |
+| `CreateImage(parent, options)` | Image preview under an owned parent. | `SetSource` / `Load`, `SetVisible`, `Refresh`, `Destroy` |
+| `CreateAudio(options)` | Owned `Sound` preview. | `Load` / `SetSource`, `Play`, `Stop`, `SetVolume`, `SetLooped`, `Destroy` |
+| `CreateViewport(parent, options)` | Sanitized clone preview in an owned `ViewportFrame`. | `Load` / `Import`, `Clear`, `Fit`, `SetCamera`, `SetOrbit`, `SetLighting`, `AddPrimitive`, `ClearPrimitives`, `Destroy` |
+
+### Cursor ownership and restoration
+
+The cursor considers only targets inside the Poncho-owned layer. When it is visible over eligible owned UI, it records the prior `UserInputService.MouseIconEnabled` value before disabling the native icon. It restores that recorded value when the cursor leaves owned UI, the library hides, focus is released, the extra is disabled, or the handle is destroyed. It does not claim ownership of the system cursor outside Poncho UI.
+
+### Keybind-list state is live state
+
+The keybind list includes enabled Toggle or Keybind widgets that have a binding or `Always` mode. Each rendered row is derived from the widget's current name, parsed/displayed binding, mode, and active flag. `Snapshot()` reports those same rows; it is not a registry of every keyboard event or a claim that an inactive toggle is active.
+
+### Images and audio accept local assets, not remote media
+
+`CreateImage` and `CreateAudio` accept a positive Roblox asset ID, an `rbxassetid://` value, or a workspace-relative local path resolved by the executor's local-asset API. Local paths are validated by the runtime adapter; absolute, traversal, malformed, and unavailable paths are rejected.
+
+Direct HTTP(S) media URLs are unsupported. Audio also rejects YouTube links and HTML pages rather than simulating playback. Poncho never downloads remote images or audio on a caller's behalf. Callers must handle a returned `false, reason` or `nil, reason` result.
+
+### Viewports copy visuals without modifying the world
+
+A viewport source must be an explicit Player Character, `Model`, or `BasePart`. The extra creates its own `WorldModel` and `Camera` under its `ViewportFrame`, then loads a clone or a manual visual copy. Scripts are removed; copied parts are anchored and have collision, touch, and query disabled. The wrapper enforces a bounded descendant budget.
+
+The source object is not reparented or mutated. `SetCamera` writes only the preview camera, not a world/game camera. Orbit support is scoped to the preview and its owned clone/camera. Unsupported source types and over-budget sources return a failure rather than a partial world mutation.
+
+### Loader progress is caller-supplied presentation
+
+`PlayIntro({Manual = true})` creates a manual presentation surface. `SetIntroProgress(value, status, instant)` accepts only a finite value from 0 through 1 while that intro exists; `FinishIntro()` closes it. The library does not derive a package, network, game, or executor loading percentage, so a manual progress value must not be presented as measured work.
+
+### Diagnostics are bounded UI diagnostics
+
+`CreateDevTools` shows Poncho snapshot data, layout data, boolean capabilities, a bounded flag view, and recent library errors. Its inspect mode only considers owned widgets that can currently interact at the clicked point. `Capabilities()` reports adapter availability, not permission guarantees, machine identity, or network identity.
+
+## Return-value convention and limits
+
+Most extra operations return `true` on success or `false, reason` when validation or an adapter operation fails. Constructors may return `nil, reason`. Treat a handle as invalid after `Destroy()`.
+
+Lune fixture execution, compilation, and public API availability are separate from native Roblox/Potassium behavior. In particular, an API existing here does not prove a physical RightShift event, an executor asset capability, a rendered pixel result, or a permitted external media source.

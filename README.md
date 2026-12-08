@@ -8,7 +8,7 @@ A Potassium-oriented Luau interface library. Develop the modular files in `src/`
 
 Potassium-native release candidate with an audited modular core, one-file distribution, Graphite/Slate appearances and optional responsive sidebar navigation. The earlier pointer failures are repaired. See `VERIFICATION.md` for exact tested generations and remaining physical-input/pixel gates; a visual 10/10 is not inferred from construction or compilation.
 
-The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. Graphite and Slate offer the new dark-dashboard direction; Mono, Sky and Warm remain available. RightShift toggles visibility; Ctrl+P opens control search.
+The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. Graphite and Slate offer the new dark-dashboard direction; Mono, Sky and Warm remain available. RightShift is the default visibility binding and Ctrl+P opens titlebar control search. Physical RightShift acceptance remains a separate final gate; dispatcher-only checks do not certify it.
 
 ## Load one file
 
@@ -49,7 +49,7 @@ Handles expose `Set(value, silent)`, `Get()`, `OnChanged(callback)`, `SetVisible
 - Button: `Callback`, optional `HoldDuration`, or `DoubleAction = {Window = 0.28, Callback = ...}`. The single action waits for the double-click window; both actions do not fire together. `Activate()` exercises the same action logic programmatically.
 - Slider: `Min`, `Max`, positive `Step`, `Decimals`, `Suffix`, and numeric entry. Values are finite, snapped and clamped. Equal endpoints are supported.
 - Dropdown: `Options`, `Default`, `Search`, and `Multi`. `Open()`, `Close()`, `SetOptions(list)`, `Add(value)`, and `Remove(value)` are available. Invalid selections are rejected and multi-values are deduplicated.
-- ColorPicker: live HSV matrix, hue and alpha tracks, RGB entry, hex entry, selection cursors, and preview. Accepts `Color3`, `#RGB`, `#RRGGBB`, or `{R, G, B, A}` with normalized channels. `Get()` returns the normalized record; `GetColor()` returns `Color3`.
+- ColorPicker: radial HSV wheel, saturation/value/alpha tracks, optional precise RGB/hex entry, selection markers and preview. Accepts `Color3`, `#RGB`, `#RRGGBB`, or `{R, G, B, A}` with normalized channels. `Get()` returns the normalized record; `GetColor()` returns `Color3`.
 - Keybind: activation semantics described below.
 - Input: `Placeholder`, `MultiLine`, `MaxLength`, and `Validate(text) -> valid, reason`.
 - Label / Warning: wrapping text with status/error roles; not duplicate labels over a second title.
@@ -94,7 +94,7 @@ bind:SetMode("Toggle")
 
 Windows have `Tab`, `CreateSubWindow`, `SetVisible`, `SetMinimized`, `SetExpanded`, `Focus`, `Serialize`, `Restore`, and `Destroy`. `Id` provides a stable persistence key; otherwise Name/Title is used. Startup `Position` follows the original centered-position convention; saved geometry stores the resolved top-left position.
 
-The triangle grip has a larger transparent hit area. Resizing keeps the top-left corner fixed and converts pointer delta by the effective UI scale. Dragging owns one input gesture and interpolates toward one target instead of creating a tween per mouse movement. Release outside the control or focus loss ends the gesture. Minimize keeps the titlebar in place and restores the current size.
+The triangle grip has a larger transparent hit area. Resizing keeps the top-left corner fixed and converts pointer delta by the effective UI scale. Dragging owns one input gesture and interpolates toward one target instead of creating a tween per mouse movement. Release outside the control or focus loss ends the gesture. Minimize hides the entire window, preserves geometry and offers an owned restore handle; it does not leave a rolled-up titlebar.
 
 `tab:SubTab({Name = ...})` creates an independently owned subsection. Direct tab sections and the selected subtab are laid out without overlapping navigation. Tabs use measured widths, horizontal overflow and one shared active indicator. Focus changes do not flatten descendant ZIndex values.
 
@@ -127,7 +127,7 @@ orbit:Stop()
 
 Springs support scalar, Vector2, Vector3, Color3 and UDim2 values. Each native tween owns its complete goal set: an overlapping replacement cancels that composite tween as a unit. Use separate `Animate` calls for properties that need independent cancellation; springs are property-scoped. External replacement cancels an owning sequence. Sequences cancel their current waits/tweens and do not run later callbacks after cancellation; callback failure cancels the sequence, records `controller.Error`, and reaches the runtime error sink. Parallax restores its owned position/rotation; Orbit preserves caller-owned models/cameras and removes only its created camera/clone.
 
-The centered loader is presentation, not a fabricated loading percentage. Rain is confined to its inset loader area and is destroyed with the loader. `Intro = false`, `Rain = false`, and reduced motion are supported.
+The centered loader is rain-free, with a dark textured progress track, white fill and simulated 2D light spill. Duration mode is presentation, not fabricated measured work. Use `PlayIntro({Manual = true})`, `SetIntroProgress(value, text, instant)` and `FinishIntro()` for actual progress; reduced motion is supported.
 
 Notifications use a black surface, inset white duration rail, and a fixed red dismiss button. Normal entries are capped at three; priority entries bypass that cap. `Duration = 0` makes a notification persistent until dismissed. Toast height follows its text rather than clipping every message into a fixed-height card.
 
@@ -204,12 +204,26 @@ subscription:Disconnect()
 
 Run `examples/Showcase.luau` with `Poncho.luau` in the executor workspace. It demonstrates real UI state, profiles, search, navigation, bindings, conditional controls, notifications and motion without gameplay mutations. For full visual critique, `examples/Model.luau` is the single-column numbered component catalogue, with Palette tokens, Navigation, Settings and Critique notes pages. Its default loader reads `poncho-model/Poncho.luau`; stage the model beside that exact bundle and run `loadstring(readfile("poncho-model/Model.luau"))()`. Base-layout rows/sections are checked for overlap and containment; interactive popups remain intentionally transient. See `STYLE.md`, `POTASSIUM.md` and `AUDIT.md` for the visual direction, integration boundary and full audit.
 
+## Current QoL components
+
+Descriptions are information-i-only; normal option/row/control hover does not open them. Hover changes contrast without moving buttons. Sliders grow the drag thumb, timed buttons show a luminous duration wash, and dropdowns unfold by clipped height from the field. Sidebar selection uses separate text-sized parent/child pills with tree connectors, never an enclosing group bubble.
+
+All palettes are available through Settings and `SetAppearance`: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, Nord, Rose, Crimson, Forest, Amber and Violet. Settings also edits background transparency, accent/window colors, density, radius, border intensity, scale and motion. `Classic` remains a compact appearance alias.
+
+Owned extras are available through `SetCursor`, `CreateWatermark`, `CreateKeybindList`, `CreateDevTools`, `CreateImage`, `CreateAudio` and `CreateViewport`. Image/Viewport also support `section:Widget("Image" | "Viewport", options)`. The component model enables the black/white cursor and demonstrates every extra.
+
+Images/audio accept permitted Roblox IDs and workspace-local files. Direct HTTP/YouTube/HTML links fail explicitly; no media scraping or fake playback is provided. Audio stops on hide, failed reload and destruction. Preview imports clone explicit player Characters/Models/BaseParts, strip scripts, cap descendants and sanitize physics without changing source/world/gameplay cameras.
+
+Confirmation centers on its owner GUI with owner-sized dimming and rounded red/green hoverable buttons. `Warn(options)` requires explicit acceptance before its callback. Notifications use separated rounded bubbles and semantic warning/caution icons. `BackgroundTransparency` controls the window backing; initial collision avoidance uses cooperating rectangles or explicit `AvoidGui`, not arbitrary script hooks.
+
+Read [component APIs and limits](docs/COMPONENTS.md), [portable CI and evidence levels](docs/TESTING.md), and [current acceptance status](docs/STATUS.md).
+
 ## Reproducible local gate
 
 ```text
 python tools/bundle.py
 python tools/build_tests.py
-python tools/check.py
+python tools/ci.py --require-compiler
 ```
 
 Both builders support read-only `--check`. The verifier checks exact generated body equality, not only module names. Missing requested contract files and unknown suite names fail closed. `check.py` runs offline behavior, bundle-tool tests, source-boundary scans and native compilation, writes a per-generation JSON report, and fails if the source changed during the run. Live acceptance remains a separate step with a fresh run ID and matching staged hashes.

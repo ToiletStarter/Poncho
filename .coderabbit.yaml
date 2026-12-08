@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://storage.googleapis.com/coderabbit_public_assets/schema.v2.json
+language: en-US
+early_access: false
+inheritance: false
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: ".github/workflows/**"
+      instructions: "Review action pinning, checksum verification, least-privilege permissions, and the absence of credential-dependent steps."
+    - path: "tools/ci.py"
+      instructions: "Require portable standard-library execution, explicit failures for missing required fixture suites, and no claims that Lune exercises a native Roblox engine."
+    - path: "docs/**"
+      instructions: "Flag API or verification claims that exceed the implementation or the documented evidence level."
+chat:
+  auto_reply: false
