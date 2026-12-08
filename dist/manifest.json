@@ -8,7 +8,7 @@
     "Command": "python tools/ci.py --compiler <compiler> --require-compiler",
     "StagesPassed": 80,
     "CompiledFiles": 62,
-    "PythonTests": 13,
+    "PythonTests": 14,
     "IntegratedCoreFixtures": {
       "Passed": 93,
       "Failed": 0
@@ -22,7 +22,13 @@
       "MinimizedReloadRestored": true,
       "OwnedCleanup": true
     },
-    "Lune": "0.11.2 pinned toolchain; compatibility capture case also passed 0.10.5"
+    "Lune": "0.11.2 pinned toolchain; compatibility capture case also passed 0.10.5",
+    "GitHubCI": {
+      "Commit": "80e65210409f98fb832959ef887d288c8059e479",
+      "PushRun": 47987939566,
+      "PullRequestRun": 47987946513,
+      "Conclusion": "success"
+    }
   },
   "Native": {
     "Status": "pending final integrated execution",
@@ -54,6 +60,10 @@
     "examples/Showcase.luau": {
       "SHA256": "52dacf43ce45657027f6ef73af9d0a0018c814178b5059cf4024fda132212ae8",
       "Bytes": 7065
+    },
+    "tests/smoke.luau": {
+      "SHA256": "5101927205b6a807a4f147ada57a6adc9c98098a76b4d0b9c02446db5b42c0be",
+      "Bytes": 7998
     }
   }
 }

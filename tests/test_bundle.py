@@ -65,6 +65,13 @@ class BundleContract(unittest.TestCase):
         self.assertTrue("local function getgenv() return __testEnvironment end" in text, "test environment is not isolated")
         self.assertTrue('EnvironmentTransport = "isolated test singleton state"' in text, "report does not disclose environment fixture")
 
+    def test_native_smoke_preserves_the_model_and_matches_the_rain_free_loader(self):
+        source = (ROOT / "tests" / "smoke.luau").read_text(encoding="utf-8")
+        self.assertNotIn("getgenv().__PONCHO =", source)
+        self.assertEqual(source.count("SessionKey = false"), 2)
+        self.assertIn('assert(ui.RainConnection == nil, "loader must not create rain")', source)
+        self.assertNotIn('assert(ui.RainConnection ~= nil', source)
+
     def test_contract_builder_rejects_unknown_suite_names(self):
         builder = load_tool("build_tests")
         with self.assertRaises(ValueError):

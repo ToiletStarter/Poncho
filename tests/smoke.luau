@@ -8,7 +8,7 @@ local function clearRoots()
             end
         end
     end
-    getgenv().__PONCHO = nil
+
 end
 clearRoots()
 local function rootCount(name)
@@ -21,8 +21,8 @@ local function rootCount(name)
     end
     return count
 end
-local ui = Poncho.new({Name = "Poncho Smoke", ConfigFolder = "PonchoSmoke", ConfigNamespace = "live", AutoLoad = false, ToggleKey = Enum.KeyCode.RightControl})
-assert(ui.RainConnection ~= nil, "rain animation")
+local ui = Poncho.new({Name = "Poncho Smoke", ConfigFolder = "PonchoSmoke", ConfigNamespace = "live", AutoLoad = false, SessionKey = false, ToggleKey = Enum.KeyCode.RightControl})
+assert(ui.RainConnection == nil, "loader must not create rain")
 assert(ui.Intro ~= nil, "intro animation")
 local window = ui:CreateWindow({Title = "Poncho Smoke", Size = UDim2.fromOffset(440, 660), ToggleKey = Enum.KeyCode.Insert})
 assert(window.Surface:FindFirstChild("ResizeHandle") ~= nil, "resize handle")
@@ -133,7 +133,7 @@ ui:Unload()
 assert(ui.Runtime:Snapshot().Jobs == 0 and not ui.Runtime:Snapshot().Connected, "unload shared clock")
 task.wait()
 assert(rootCount("Poncho Smoke") == 0, "unload root count")
-local ui2 = Poncho.new({Name = "Poncho Reload", ConfigFolder = "PonchoSmoke", ConfigNamespace = "live", AutoLoad = true})
+local ui2 = Poncho.new({Name = "Poncho Reload", ConfigFolder = "PonchoSmoke", ConfigNamespace = "live", AutoLoad = true, SessionKey = false})
 local reloadWindow = ui2:CreateWindow({Title = "Poncho Reload", Size = UDim2.fromOffset(320, 220)})
 local reloadTab = reloadWindow:Tab({Name = "Reload"})
 local reloadSection = reloadTab:Section({Name = "Config"})
