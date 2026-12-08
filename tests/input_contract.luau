@@ -110,7 +110,7 @@ return function(Input, context)
     local function pointer(inputType, position, touchId)
         return {
             UserInputType = inputType,
-            KeyCode = Enum.KeyCode.Unknown,
+            KeyCode = nil,
             Position = position,
             TouchId = touchId,
         }

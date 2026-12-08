@@ -1,7 +1,7 @@
 {
   "Version": "2.1.0-rc.3",
-  "GeneratedUTC": "2026-12-08T04:21:57.933555+00:00",
-  "SourceHash": "8aef43a9edd67008f4d3152695294ce5d1cbe1b1af159e53c70c21015a633fed",
+  "GeneratedUTC": "2026-12-08T04:36:47.744242+00:00",
+  "SourceHash": "c088ee22eeb5414ed66aa8a09c8dbbd7146576672b840c54d079663a0f6cbf70",
   "Modules": 20,
   "Local": {
     "Passed": true,
@@ -10,7 +10,7 @@
     "CompiledFiles": 62,
     "PythonTests": 13,
     "IntegratedCoreFixtures": {
-      "Passed": 92,
+      "Passed": 93,
       "Failed": 0
     },
     "ModelFixture": {
@@ -21,7 +21,8 @@
       "InfoOnly": true,
       "MinimizedReloadRestored": true,
       "OwnedCleanup": true
-    }
+    },
+    "Lune": "0.11.2 pinned toolchain; compatibility capture case also passed 0.10.5"
   },
   "Native": {
     "Status": "pending final integrated execution",
@@ -30,7 +31,7 @@
   },
   "Review": {
     "BoundedLifecycle": "two P2 findings reproduced and fixed with RED/GREEN tests",
-    "CodeRabbit": "pending actual PR review; configuration is not review proof"
+    "CodeRabbit": "manual review triggered on PR #1; results pending"
   },
   "Publication": {
     "Repository": "https://github.com/ToiletStarter/Poncho",
@@ -39,12 +40,12 @@
   },
   "Artifacts": {
     "dist/Poncho.luau": {
-      "SHA256": "55c9f59997a4546c454424a9cb5030dcc275e9d1abaec9fff9533ae7fe549560",
-      "Bytes": 395852
+      "SHA256": "2fbb3136ef4a4989e5d69d5883190cd04d75c968777c0095083ce5ced5902874",
+      "Bytes": 395845
     },
     "dist/PonchoContracts.luau": {
-      "SHA256": "19625ba4b38909b450700bcb5a38d597d9079a33f2a34e4e7097b2ac4c71636e",
-      "Bytes": 591174
+      "SHA256": "4596c9503cfe42caf07ae52929a217f0fecb89a07f12b030e86f0bcc95a45931",
+      "Bytes": 592023
     },
     "examples/Model.luau": {
       "SHA256": "d82f6a1c0500b330bf70372a5c517916eeb41687e9a678209c9883d7c69bbdb2",

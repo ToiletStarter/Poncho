@@ -29,7 +29,7 @@ local passed = 0
 local failed = 0
 
 local function test(name, callback)
-    local ok, detail = xpcall(callback, debug.traceback)
+    local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ok then
         passed += 1
     else

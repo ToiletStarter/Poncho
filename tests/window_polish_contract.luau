@@ -1,6 +1,6 @@
 return function(Poncho, context)
     local function input(kind, x, y)
-        return {UserInputType = kind, KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(x, y, 0)}
+        return {UserInputType = kind, KeyCode = nil, Position = Vector3.new(x, y, 0)}
     end
 
     local function withWindow(options, callback)

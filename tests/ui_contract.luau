@@ -290,7 +290,7 @@ return function(Poncho, context)
                 local pointer = Vector2.new(320, 220)
                 local fakeInput = {
                     UserInputType = Enum.UserInputType.MouseButton1,
-                    KeyCode = Enum.KeyCode.Unknown,
+                    KeyCode = nil,
                     Position = pointer,
                 }
 

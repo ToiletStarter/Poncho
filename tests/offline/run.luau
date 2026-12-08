@@ -26,7 +26,7 @@ local passed, failed = 0, 0
 
 local function test(name, callback)
     table.clear(warnings)
-    local ok, detail = xpcall(callback, debug.traceback)
+    local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ok and #warnings > 0 then ok = false; detail = table.concat(warnings, "\n") end
     if ok then passed += 1 else failed += 1 end
     print(ok and "OFFLINE_PASS" or "OFFLINE_FAIL", name, ok and "" or detail)
@@ -95,7 +95,7 @@ local function makeLibrary()
     return library, context
 end
 
-local function mouse(kind, point) return {UserInputType = kind, KeyCode = Enum.KeyCode.Unknown, Position = point} end
+local function mouse(kind, point) return {UserInputType = kind, KeyCode = nil, Position = point} end
 
 local function makeWindow(library)
     local root = Util.Create("Frame", {Position = U2.fromOffset(40, 40), Size = U2.fromOffset(440, 500)}, library.Layer)

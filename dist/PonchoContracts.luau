@@ -4524,7 +4524,7 @@ end
 local function isBindable(value)
     local category, name = enumDetails(value)
     if category == "KeyCode" then
-        return name ~= "Unknown"
+        return name ~= "Unknown" and value.Value ~= 0
     end
     return category == "UserInputType" and USER_INPUT_TYPES[name] == true
 end
@@ -7338,7 +7338,7 @@ local function bindable(self, options)
             self:SetKeybind(value)
             local conflicts = self.Library.Input:Conflicts(value, self.BindingConnection and self.BindingConnection.Record)
             if #conflicts > 0 then self.Library:Notify({Title = "Shared keybind", Text = "This key is already used. Both actions remain explicit.", Type = "Warning"}) end
-        end, {[Enum.KeyCode.Unknown] = true}, {Timeout = 8, OnCancel = function()
+        end, nil, {Timeout = 8, OnCancel = function()
             self.Capturing = false
             if not self.Destroyed and self.Render then self:Render() end
         end})
@@ -9443,7 +9443,7 @@ return function(Input, context)
     local function pointer(inputType, position, touchId)
         return {
             UserInputType = inputType,
-            KeyCode = Enum.KeyCode.Unknown,
+            KeyCode = nil,
             Position = position,
             TouchId = touchId,
         }
@@ -10323,7 +10323,7 @@ return function(Poncho, context)
                 local pointer = Vector2.new(320, 220)
                 local fakeInput = {
                     UserInputType = Enum.UserInputType.MouseButton1,
-                    KeyCode = Enum.KeyCode.Unknown,
+                    KeyCode = nil,
                     Position = pointer,
                 }
 
@@ -11467,7 +11467,7 @@ __context.test("config_edges suite runner", function() __suite_config_edges(__re
 local __suite_window_polish = (function()
 return function(Poncho, context)
     local function input(kind, x, y)
-        return {UserInputType = kind, KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(x, y, 0)}
+        return {UserInputType = kind, KeyCode = nil, Position = Vector3.new(x, y, 0)}
     end
 
     local function withWindow(options, callback)
@@ -12280,6 +12280,21 @@ return function(Poncho, context)
         end)
     end)
 
+    context.test("binding capture rejects the engine zero key without relying on its name", function()
+        withUI(function(ui, section)
+            local none
+            for _, key in ipairs(Enum.KeyCode:GetEnumItems()) do if key.Value == 0 then none = key; break end end
+            assert(none and ui.Input:Parse(none) == nil, "zero key became a usable binding")
+            local binding = section:Keybind({Name = "Capture", Default = "K"})
+            local token = binding:Capture()
+            assert(token and binding.Capturing, "binding capture did not open")
+            ui.Input:_handleBegan({UserInputType = Enum.UserInputType.Keyboard, KeyCode = none}, false)
+            assert(binding.Capturing, "zero key completed capture")
+            token:Cancel()
+            assert(not binding.Capturing and binding:GetBinding() == Enum.KeyCode.K, "cancelled capture lost its prior binding")
+        end)
+    end)
+
     context.test("dropdowns unfold from their fields without unrequested search chrome", function()
         withUI(function(ui, section)
             local dropdown = section:Dropdown({Name = "Mode", Options = {"One", "Two"}, Default = "One"})
@@ -12559,7 +12574,7 @@ return function(Poncho, context)
                 return false
             end
             ui._FocusWindow = function() focused = true end
-            local press = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(24, 24, 0)}
+            local press = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = nil, Position = Vector3.new(24, 24, 0)}
             window.Titlebar.InputBegan:Fire(press)
             assert(not window.Dragging, "blocked menu started a titlebar drag")
             window.ResizeHandle.InputBegan:Fire(press)
@@ -12816,7 +12831,7 @@ end)()
 __context.test("interaction_polish suite runner", function() __suite_interaction_polish(__require("Core"), __context) end)
 local __passed, __failed = 0, 0
 for _, result in ipairs(__results) do if result.Passed then __passed += 1 else __failed += 1 end end
-local __report = {SourceHash = "8aef43a9edd67008f4d3152695294ce5d1cbe1b1af159e53c70c21015a633fed", Run = getgenv().__PONCHO_TEST_RUN, Passed = __passed, Failed = __failed, Results = __results, ConfigTransport = "isolated in-memory fixture", EnvironmentTransport = "isolated test singleton state", PlaceId = game.PlaceId}
+local __report = {SourceHash = "c088ee22eeb5414ed66aa8a09c8dbbd7146576672b840c54d079663a0f6cbf70", Run = getgenv().__PONCHO_TEST_RUN, Passed = __passed, Failed = __failed, Results = __results, ConfigTransport = "isolated in-memory fixture", EnvironmentTransport = "isolated test singleton state", PlaceId = game.PlaceId}
 local __run = tostring(getgenv().__PONCHO_TEST_RUN or "unidentified")
 __resultWriter("PonchoContracts-" .. __run .. ".json", game:GetService("HttpService"):JSONEncode(__report))
 print("PONCHO_CONTRACTS_RESULT", __run, __passed, __failed)

@@ -44,7 +44,7 @@ end
 for _, module in ipairs({"Core", "Layout", "Theme", "Input", "Config", "Ownership", "Runtime", "Widgets"}) do loadModule(module) end
 function context.test(name, callback)
     table.clear(warnings)
-    local ok, detail = xpcall(callback, debug.traceback)
+    local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
     Task.wait()
     if ok and #warnings > 0 then ok = false; detail = table.concat(warnings, "\n") end
     if ok then passed += 1 else failed += 1 end

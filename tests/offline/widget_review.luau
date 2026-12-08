@@ -38,7 +38,7 @@ local function withSection(callback)
     local window = Window.new(library, {Title = "Widget contract"})
     library:_RegisterWindow(window)
     local section = window:Tab({Name = "Contract"}):Section({Name = "Custom widgets"})
-    local ok, detail = xpcall(function() callback(library, section, window) end, debug.traceback)
+    local ok, detail = xpcall(function() callback(library, section, window) end, function(detail) return debug.traceback(tostring(detail), 2) end)
     library.Owner:Destroy()
     library.Layer:Destroy()
     assert(ok, detail)
@@ -46,7 +46,7 @@ end
 
 local function test(name, callback)
     table.clear(warnings)
-    local ok, detail = xpcall(function() withSection(callback) end, debug.traceback)
+    local ok, detail = xpcall(function() withSection(callback) end, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ok and #warnings > 0 then ok = false; detail = table.concat(warnings, "\n") end
     if ok then passed += 1 else failed += 1 end
     print(ok and "WIDGET_REVIEW_PASS" or "WIDGET_REVIEW_FAIL", name, ok and "" or detail)

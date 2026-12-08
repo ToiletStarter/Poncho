@@ -29,7 +29,7 @@ local function test(name, callback)
         ui = Poncho.new({Name = "PonchoProductContract", ConfigNamespace = "product", Parent = parent, AutoLoad = false, AutoSave = false, Intro = false, DisableAnimations = true})
         ui.Layer.Size = Roblox.UDim2.fromOffset(1000, 900)
         callback(ui)
-    end, debug.traceback)
+    end, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ui then ui:Unload() end
     parent:Destroy()
     Task.wait()

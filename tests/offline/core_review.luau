@@ -42,7 +42,7 @@ local function test(name, callback)
     table.clear(files)
     table.clear(warnings)
     denyMarkerWrites = false
-    local ok, detail = xpcall(callback, debug.traceback)
+    local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ok and #warnings > 0 then ok = false; detail = table.concat(warnings, "\n") end
     if ok then passed += 1 else failed += 1 end
     print(ok and "CORE_REVIEW_PASS" or "CORE_REVIEW_FAIL", name, ok and "" or detail)
@@ -59,7 +59,7 @@ local function withSession(callback)
     assert(ui.Config:Save({value = 2}, "B"))
     local _, loaded = ui.Config:Load("A")
     assert(loaded)
-    local ok, detail = xpcall(function() callback(ui) end, debug.traceback)
+    local ok, detail = xpcall(function() callback(ui) end, function(detail) return debug.traceback(tostring(detail), 2) end)
     ui.Owner:Destroy()
     assert(ok, detail)
 end

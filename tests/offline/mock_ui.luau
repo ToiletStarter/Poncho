@@ -134,8 +134,12 @@ end
 
 function Mock.instance(className) return wrap(Roblox.Instance.new(className)) end
 
+local noKeyCode
+for _, key in ipairs(Roblox.Enum.KeyCode:GetEnumItems()) do if key.Value == 0 then noKeyCode = key; break end end
+assert(noKeyCode, "fixture enum lacks a zero key")
+
 function Mock.input(kind, point)
-    local values = {UserInputType = kind, UserInputState = Roblox.Enum.UserInputState.Begin, KeyCode = Roblox.Enum.KeyCode.Unknown, Position = point or Roblox.Vector3.new(0, 0, 0), Delta = Roblox.Vector3.new(0, 0, 0)}
+    local values = {UserInputType = kind, UserInputState = Roblox.Enum.UserInputState.Begin, KeyCode = noKeyCode, Position = point or Roblox.Vector3.new(0, 0, 0), Delta = Roblox.Vector3.new(0, 0, 0)}
     local input = setmetatable({}, {__index = function(_, key)
         if values[key] == nil then error(tostring(key) .. " is not a valid member of InputObject", 2) end
         return values[key]

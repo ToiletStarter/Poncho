@@ -4497,7 +4497,7 @@ end
 local function isBindable(value)
     local category, name = enumDetails(value)
     if category == "KeyCode" then
-        return name ~= "Unknown"
+        return name ~= "Unknown" and value.Value ~= 0
     end
     return category == "UserInputType" and USER_INPUT_TYPES[name] == true
 end
@@ -7311,7 +7311,7 @@ local function bindable(self, options)
             self:SetKeybind(value)
             local conflicts = self.Library.Input:Conflicts(value, self.BindingConnection and self.BindingConnection.Record)
             if #conflicts > 0 then self.Library:Notify({Title = "Shared keybind", Text = "This key is already used. Both actions remain explicit.", Type = "Warning"}) end
-        end, {[Enum.KeyCode.Unknown] = true}, {Timeout = 8, OnCancel = function()
+        end, nil, {Timeout = 8, OnCancel = function()
             self.Capturing = false
             if not self.Destroyed and self.Render then self:Render() end
         end})

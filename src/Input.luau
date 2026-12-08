@@ -102,7 +102,7 @@ end
 local function isBindable(value)
     local category, name = enumDetails(value)
     if category == "KeyCode" then
-        return name ~= "Unknown"
+        return name ~= "Unknown" and value.Value ~= 0
     end
     return category == "UserInputType" and USER_INPUT_TYPES[name] == true
 end

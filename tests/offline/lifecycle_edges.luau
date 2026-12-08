@@ -18,7 +18,7 @@ local passed, failed = 0, 0
 
 local function test(name, callback)
     table.clear(warnings)
-    local ok, detail = xpcall(callback, debug.traceback)
+    local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ok and #warnings > 0 then
         ok = false
         detail = table.concat(warnings, "\n")

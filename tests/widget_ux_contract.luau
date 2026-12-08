@@ -75,6 +75,21 @@ return function(Poncho, context)
         end)
     end)
 
+    context.test("binding capture rejects the engine zero key without relying on its name", function()
+        withUI(function(ui, section)
+            local none
+            for _, key in ipairs(Enum.KeyCode:GetEnumItems()) do if key.Value == 0 then none = key; break end end
+            assert(none and ui.Input:Parse(none) == nil, "zero key became a usable binding")
+            local binding = section:Keybind({Name = "Capture", Default = "K"})
+            local token = binding:Capture()
+            assert(token and binding.Capturing, "binding capture did not open")
+            ui.Input:_handleBegan({UserInputType = Enum.UserInputType.Keyboard, KeyCode = none}, false)
+            assert(binding.Capturing, "zero key completed capture")
+            token:Cancel()
+            assert(not binding.Capturing and binding:GetBinding() == Enum.KeyCode.K, "cancelled capture lost its prior binding")
+        end)
+    end)
+
     context.test("dropdowns unfold from their fields without unrequested search chrome", function()
         withUI(function(ui, section)
             local dropdown = section:Dropdown({Name = "Mode", Options = {"One", "Two"}, Default = "One"})

@@ -104,7 +104,7 @@ return function(Poncho, context)
                 return false
             end
             ui._FocusWindow = function() focused = true end
-            local press = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(24, 24, 0)}
+            local press = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = nil, Position = Vector3.new(24, 24, 0)}
             window.Titlebar.InputBegan:Fire(press)
             assert(not window.Dragging, "blocked menu started a titlebar drag")
             window.ResizeHandle.InputBegan:Fire(press)

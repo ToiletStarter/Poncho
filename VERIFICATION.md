@@ -8,7 +8,7 @@ The user requested no more interim live execution until all requested features a
 
 The portable runner is `python tools/ci.py --compiler <native-compiler> --require-compiler`. It verifies exact bundle/contract freshness, module closure, Python tooling tests, every offline runner, all compatible integrated core contracts, Luau compilation and source stability. It fails rather than silently omitting a requested suite.
 
-Latest completed full local run passed 80 command stages, including 62 compiled Luau targets, 13 Python tests, 13 executable offline fixture runners and 92 integrated core fixture cases. These are different evidence categories; they must not be added into a fabricated unique test total. Later source edits require rerunning the gate and updating the artifact identity.
+Latest completed full local run on the pinned Lune 0.11.2 toolchain passed 80 command stages, including 62 compiled Luau targets, 13 Python tests, 13 executable offline fixture runners and 93 integrated core fixture cases. These are different evidence categories; they must not be added into a fabricated unique test total. Later source edits require rerunning the gate and updating the artifact identity.
 
 The executable Model fixture demonstrated 92 numbered samples, 143 widgets and 21 semantic tokens, cursor enabled, i-only descriptions, reload from a minimized state and zero owned runtime work/roots after unload. This is an offline fixture, not a rendered pixel/layout certificate.
 
@@ -20,6 +20,10 @@ A bounded independent lifecycle review identified two P2 blockers. Parent tests 
 - A directly imported BasePart root now receives the same anchored/noncollidable/no-touch/no-query sanitization as descendants, without modifying the source.
 
 The corrected Extras suite passed 7/0 locally. Parent also found and fixed Model reload preserving the old minimized state; the actual sample must open fully for final feedback.
+
+## Pinned-toolchain compatibility
+
+The first GitHub CI run exposed stale `KeyCode.Unknown` assumptions: Lune 0.11.2 reflection names the zero key differently than 0.10.5. Parent reproduced it on the pinned Windows binary. Pointer fixtures now avoid the obsolete name, strict fixtures resolve the zero enum by value, capture rejects zero keys and does not construct an obsolete-name blacklist. The new capture case was RED before the production fix and GREEN on both versions. Fixture error handlers stringify userdata failures before tracing so API errors remain readable. The complete pinned local gate then passed; remote rerun must still be verified.
 
 ## Evidence levels
 
