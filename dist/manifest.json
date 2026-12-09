@@ -1,6 +1,6 @@
 {
   "Version": "2.1.0-rc.3",
-  "GeneratedUTC": "2026-12-09T04:53:54Z",
+  "GeneratedUTC": "2026-12-09T05:05:52Z",
   "SourceHash": "f5a734e5a10593ee36fee281fb917e39a08d755576c1f0b34c763a39e8e8ced0",
   "SourceTreeHash": "6a222c68d0bea37bb07e75dd54d8125dfca9e7e7fafc3906e14bc51cc514c90b",
   "Modules": 20,
@@ -35,7 +35,7 @@
     "Compiler": "lc.exe --null"
   },
   "Native": {
-    "FinalSourceStatus": "not verified: connected Potassium client returned no DataModel or console output at the latest read-only preflight",
+    "FinalSourceStatus": "not verified: client 30852 returned no DataModel or console output after tagged preflight and potagent load",
     "PreviousPreview": {
       "Commit": "c7369a3a03ae51ee7d3ab2f705507a67bfbd2622",
       "Samples": 92,
@@ -48,7 +48,7 @@
       "GameplayCalls": false
     },
     "PhysicalRightShift": "pending real event-path acceptance",
-    "Pixels": "blocked: no RobloxPlayerBeta window; computer-use backend setup failed"
+    "Pixels": "blocked: potagent shot found no RobloxPlayerBeta window; computer-use backend setup failed"
   },
   "Review": {
     "InitialReviewCommit": "98c5cb2",
@@ -57,14 +57,14 @@
     "LatestReviewedCommit": "a698af369238344e329f06af4e2a348c296a21dd",
     "LatestInlineComments": 25,
     "LatestCommentsFixedLocally": true,
-    "CurrentCodeRabbitReview": "changes requested on a698af3; check GitHub for review of the follow-up commit"
+    "CurrentCodeRabbitReview": "review requested on 678b0be; no new review returned at generation time"
   },
   "Publication": {
     "Repository": "https://github.com/ToiletStarter/Poncho",
     "Branch": "feat/qol-polish",
     "PR": 1,
-    "LastRemoteVerifiedHeadAtGeneration": "a698af369238344e329f06af4e2a348c296a21dd",
-    "LastRemoteChecksAtGeneration": "success on a698af3; follow-up checks are commit-specific and must be checked on GitHub",
+    "LastRemoteVerifiedHeadAtGeneration": "678b0becb4b0485d41f95e37bb29f3b5de542b4f",
+    "LastRemoteChecksAtGeneration": "both verify checks succeeded at exact head 678b0becb4b0485d41f95e37bb29f3b5de542b4f",
     "State": "development candidate; PR open; no release tag"
   },
   "Artifacts": {

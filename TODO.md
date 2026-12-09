@@ -25,7 +25,7 @@
 - [x] Reconcile the 66 findings from the initial CodeRabbit review against the implementation commit; 63 were fixed and three verified already-safe/stale.
 - [x] Reconcile the 25 additional inline comments from the fresh review on `a698af3` (review state: changes requested); all were verified and fixed locally with focused regressions.
 - [x] Freeze the post-review source, regenerate bundle/contracts, and pass the pinned local compiler/offline gate. Module-source hash: `f5a734e5a10593ee36fee281fb917e39a08d755576c1f0b34c763a39e8e8ced0`; source-tree hash: `6a222c68d0bea37bb07e75dd54d8125dfca9e7e7fafc3906e14bc51cc514c90b`.
-- [>] Publish the verified post-review source/docs to PR #1 and check exact head SHA, CI and follow-up review status. `a698af3` remains the last confirmed remote head; keep the PR open and do not merge/tag.
+- [x] Publish the verified post-review source/docs to PR #1. Exact source head `678b0becb4b0485d41f95e37bb29f3b5de542b4f` is confirmed on the remote; both `verify` checks passed. A fresh CodeRabbit review was requested and remains pending. Keep the PR open; do not merge/tag without approval.
 - [ ] After the offline gate is frozen, stage/hash the matching bundle/model and execute native contracts plus real file/read-back smoke. The connected client currently returns no DataModel/console output, so this remains blocked.
 - [ ] Verify real RightShift hide/show, text focus, minimized restore, pointer routing, drag, hold/release and cursor restoration.
 - [ ] Inspect fresh current-generation screenshots and base-layout geometry across pages/scales. No Roblox window is capturable and computer-use setup fails; do not infer pixels from the c7369a3 preview.
