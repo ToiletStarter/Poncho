@@ -54,7 +54,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -293,9 +293,10 @@ end
 
 function Poncho:_SetFlag(flag, value, noConfig, silent)
     if not noConfig then self.Loaded[flag] = Util.Copy(value) end
-    if self.Applying and not silent then
+    if self.Applying then
         self.DeferredFlags = self.DeferredFlags or {}
         self.DeferredFlags[flag] = true
+        if not silent then self.DeferredAutosave = true end
     end
     if self.StateChanged and not self.Applying then self.StateChanged:Fire(flag, Util.Copy(value)) end
     if not silent then
@@ -774,8 +775,15 @@ function Poncho:_ApplyMetadata(metadata)
 end
 
 function Poncho:SaveConfig(profile)
+    if self.Saving then return false, "save already in progress" end
     if self.PendingSave then self.PendingSave:Cancel(); self.PendingSave = nil end
+    self.Saving = true
+    local function finish(ok, detail)
+        self.Saving = false
+        return ok, detail
+    end
     local revision = self.DirtyRevision or 0
+    local markerProfile = profile or self.Config.Profile
     local captured, values, metadata = xpcall(function()
         local snapshot = Util.Copy(self.Loaded)
         for _, widget in ipairs(self.Widgets) do
@@ -783,33 +791,36 @@ function Poncho:SaveConfig(profile)
         end
         return snapshot, self:_Metadata()
     end, debug.traceback)
-    if not captured then self:_Error(values); return false, tostring(values) end
+    if not captured then self:_Error(values); return finish(false, tostring(values)) end
     local valid, validation = self.Config:SetMetadata(metadata)
-    if not valid then self:_Error(validation); return false, validation end
+    if not valid then self:_Error(validation); return finish(false, validation) end
     local ok, detail = self.Config:Save(values, profile)
     if ok then
-        local current = (self.DirtyRevision or 0) == revision
-        if current then self.Loaded = Util.Copy(values) end
         if self.AutoloadEnabled then
             local startup = self.Config:GetAutoload()
             if not startup or not self.Config:IsFile(self.Config:Path(startup)) then
-                local marked, reason = self.Config:SetAutoload(self.Config.Profile)
+                local marked, reason = self.Config:SetAutoload(markerProfile)
                 if not marked then
+                    local current = (self.DirtyRevision or 0) == revision
+                    if current then self.Loaded = Util.Copy(values) end
                     self.Dirty = true
                     if not current then self:_QueueSave() end
                     detail = "profile saved, autoload update failed: " .. tostring(reason)
                     self:_Error(detail)
-                    return false, detail
+                    return finish(false, detail)
                 end
             end
         end
-        if current then self.Dirty = false
+        local current = (self.DirtyRevision or 0) == revision
+        if current then
+            self.Loaded = Util.Copy(values)
+            self.Dirty = false
         else
             self.Dirty = true
             self:_QueueSave()
         end
     else self:_Error(detail) end
-    return ok, detail
+    return finish(ok, detail)
 end
 
 function Poncho:ApplyConfig(values)
@@ -849,6 +860,7 @@ function Poncho:ApplyConfig(values)
         end
         self.Applying = false
         self.DeferredFlags = nil
+        self.DeferredAutosave = nil
         if #failures > 0 and self.StateChanged then
             for _, planned in ipairs(plan) do self.StateChanged:Fire(planned.Widget.Flag, Util.Copy(self.Loaded[planned.Widget.Flag])) end
         end
@@ -857,6 +869,7 @@ function Poncho:ApplyConfig(values)
     end
     self.Applying = true
     self.DeferredFlags = nil
+    self.DeferredAutosave = nil
     for index, item in ipairs(plan) do
         local called, applied, detail = pcall(item.Widget.Set, item.Widget, item.Value, true)
         if not called or applied == false then return rollback(tostring(called and detail or applied), index) end
@@ -882,7 +895,9 @@ function Poncho:ApplyConfig(values)
         if captured then item.Live = Util.Copy(live) else self:_Error(live) end
     end
     local deferred = self.DeferredFlags
+    local deferredAutosave = self.DeferredAutosave
     self.DeferredFlags = nil
+    self.DeferredAutosave = nil
     self.Applying = false
     if self.StateChanged then
         local planned = {}
@@ -896,7 +911,7 @@ function Poncho:ApplyConfig(values)
             if not planned[flag] then self.StateChanged:Fire(flag, Util.Copy(self.Loaded[flag])) end
         end
     end
-    if deferred and next(deferred) then self:_QueueSave() end
+    if deferredAutosave then self:_QueueSave() end
     return true
 end
 
@@ -913,16 +928,15 @@ function Poncho:ClearAutoload()
 end
 
 function Poncho:LoadConfig(profile)
+    if self.Saving then return false, "save already in progress" end
     if self.PendingSave or self.Dirty then
         local saved, reason = self:SaveConfig()
         if not saved then return false, "pending save failed: " .. tostring(reason) end
+        if self.PendingSave or self.Dirty then return false, "pending save changed during save" end
     end
     self:_ClosePopups(); self.Input:CancelCapture(); self.Input:CancelDrag()
     local previous = {Profile = self.Config.Profile, Values = Util.Copy(self.Config.Values), Metadata = self.Config:GetMetadata(), Migration = self.Config.LastMigration}
-    local values, ok, detail = self.Config:Load(profile)
-    if not ok then return false, self.Config.LastError or detail end
-    local applied, reason = self:ApplyConfig(values)
-    if not applied then
+    local function restore(reason)
         self.Config.Profile = previous.Profile
         self.Config.Values = previous.Values
         self.Config.Metadata = previous.Metadata
@@ -930,6 +944,12 @@ function Poncho:LoadConfig(profile)
         self.Config.LastError = reason
         return false, reason
     end
+    local values, ok, detail = self.Config:Load(profile)
+    if not ok then return false, self.Config.LastError or detail end
+    if self.Saving then return restore("save started during load") end
+    if self.PendingSave or self.Dirty then return restore("pending save changed during load") end
+    local applied, reason = self:ApplyConfig(values)
+    if not applied then return restore(reason) end
     self:_ApplyMetadata(self.Config:GetMetadata())
     for _, window in ipairs(self.Windows) do window:Restore(self.LoadedWindows[window.PersistenceKey]) end
     return true

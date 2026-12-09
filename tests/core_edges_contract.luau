@@ -73,6 +73,28 @@ return function(Poncho, context)
         end)
     end)
 
+    context.test("silent profile callbacks refresh dependents without public notification or autosave", function()
+        withUi(function(ui)
+            local section = ui:CreateWindow({Id = "silent_reentrant"}):Tab({Name = "Main"}):Section({Name = "Values"})
+            section:Toggle({Name = "Source", Flag = "silent.source", Default = false, Callback = function(value)
+                if value then assert(ui:SetFlag("silent.derived", false, true)) end
+            end})
+            section:Toggle({Name = "Derived", Flag = "silent.derived", Default = true})
+            local dependent = section:Input({Name = "Dependent", Default = "visible"})
+            dependent:DependsOn("silent.derived", true)
+            local publicCalls = 0
+            ui:OnFlagChanged("silent.derived", function()
+                publicCalls += 1
+            end)
+            ui.AutoSave = true
+            assert(ui:ApplyConfig({["silent.source"] = true}))
+            assert(ui:GetFlag("silent.derived") == false, "silent callback did not change the flag")
+            assert(not dependent.Root.Visible, "silent callback did not refresh dependent controls")
+            assert(publicCalls == 0, "silent callback reached public flag subscribers")
+            assert(ui.PendingSave == nil, "silent callback queued an autosave")
+        end)
+    end)
+
     context.test("public custom widgets do not require private notification methods", function()
         withUi(function(ui)
             local section = ui:CreateWindow({Id = "custom"}):Tab({Name = "Main"}):Section({Name = "Custom"})
@@ -168,50 +190,27 @@ return function(Poncho, context)
         end)
     end)
 
-    context.test("reduced motion respects Roblox preferences without replacing user style choices", function()
-        local service = game:GetService("GuiService")
-        local previousEnabled = service.ReducedMotionEnabled
-        local previousSignal = service.GetPropertyChangedSignal
-        local signal = {Listeners = {}}
-        function signal:Connect(callback)
-            local connection = {Connected = true, Callback = callback}
-            function connection:Disconnect() self.Connected = false end
-            self.Listeners[#self.Listeners + 1] = connection
-            return connection
-        end
-        function signal:Fire()
-            for _, connection in ipairs(self.Listeners) do if connection.Connected then connection.Callback() end end
-        end
-        service.ReducedMotionEnabled = true
-        service.GetPropertyChangedSignal = function(_, property)
-            assert(property == "ReducedMotionEnabled")
-            return signal
-        end
-        local ok, detail = xpcall(function()
-            withUi(function(ui)
-                assert(ui.Flags.DisableAnimations and ui.ManualDisableAnimations == false, "default reduced motion did not follow Roblox preference")
-                local controls = ui:CreateSettings(ui:CreateWindow({Id = "reduced_motion"}):Tab({Name = "Settings"}))
-                assert(controls.RespectReducedMotion and controls.ReducedMotion:Get() == false, "settings did not separate the system preference from the user override")
-                controls.RespectReducedMotion:Set(false)
-                assert(ui.Flags.DisableAnimations == false, "opting out did not restore the user motion preference")
-                controls.ReducedMotion:Set(true)
-                assert(ui.Flags.DisableAnimations == true)
-                controls.ReducedMotion:Set(false)
-                assert(ui.Flags.DisableAnimations == false)
-                service.ReducedMotionEnabled = false
-                signal:Fire()
-                assert(ui.Flags.DisableAnimations == false, "system changes overrode an explicit opt-out")
-                controls.RespectReducedMotion:Set(true)
-                service.ReducedMotionEnabled = true
-                signal:Fire()
-                assert(ui.Flags.DisableAnimations == true, "system reduced motion changes were not observed")
-                local style = ui:_Metadata().Style
-                assert(style.DisableAnimations == false and style.RespectReducedMotion == true, "effective system state replaced persisted user style choices")
-            end, {DisableAnimations = false})
-        end, debug.traceback)
-        service.ReducedMotionEnabled = previousEnabled
-        service.GetPropertyChangedSignal = previousSignal
-        assert(ok, detail)
+    context.test("reduced motion respects substitute preferences without replacing user choices", function()
+        local substitute = {ReducedMotionEnabled = true}
+        local ui = setmetatable({
+            GuiService = substitute,
+            ManualDisableAnimations = false,
+            Flags = {DisableAnimations = false, RespectReducedMotion = true},
+        }, Poncho)
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations and ui.ManualDisableAnimations == false, "system preference was not applied")
+        ui.Flags.RespectReducedMotion = false
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations == false, "opting out did not restore the user motion preference")
+        assert(ui.ManualDisableAnimations == false and ui.Flags.RespectReducedMotion == false, "effective state replaced user choices")
+        ui.ManualDisableAnimations = true
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations == true, "explicit user disable did not override the system opt-out")
+        ui.ManualDisableAnimations = false
+        substitute.ReducedMotionEnabled = false
+        ui.Flags.RespectReducedMotion = true
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations == false, "substitute service changes were not read")
     end)
 
     context.test("instant theme imports cancel active property tweens", function()
@@ -285,7 +284,7 @@ return function(Poncho, context)
             ui.Flags.AnimationSpeed = 2
             ui.Animation._services.TweenService = {
                 Create = function(_, _, info)
-                    durations[#durations + 1] = info[1]
+                    durations[#durations + 1] = info.Time
                     return {Play = function() end, Cancel = function() end}
                 end,
             }

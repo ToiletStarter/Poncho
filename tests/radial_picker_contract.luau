@@ -153,7 +153,7 @@ return function(Poncho, context)
     end)
 
     context.test("radial picker retries a transient embedded wheel registration failure", function()
-        local ColorWheel = require("ColorWheel")
+        local ColorWheel = assert(context.modules.ColorWheel, "ColorWheel module was not preloaded by the native contract context")
         local attempts = 0
         local adapter = {
             Has = function(_, name) return name == "getcustomasset" end,

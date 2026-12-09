@@ -22,14 +22,14 @@ Poncho is undergoing a substantial UI and developer-tooling revision. This repos
 | Hold actions | The advancing wash/halo/caption and cancel reset are implemented and fixture-tested; inspect real held and released pixels on the final build. |
 | Descriptions | Explicit information-i behavior and `SetTooltip` refresh are fixture-tested; verify the real pointer event path and final screenshot. |
 | Media and previews | Audio lifecycle and visual-clone sanitization are fixture-tested; native local asset permissions and actual viewport/audio behavior remain acceptance checks. |
-| Current-source local gate | Pinned Lune 0.11.2 gate passes: 18 Python tests, 14 offline fixture files, 127 integrated core cases, 63 compiled Luau files, and source-generation stability. Exact source/artifact hashes are in `dist/manifest.json`. |
-| Native contracts and file smoke | The last c7369a3 demo ran, but it is not this source hash. The attached Potassium client is listed but returns no DataModel info/output after dispatch; final native tests must wait for a live game session. |
-| Visual quality | `potagent shot` reports no RobloxPlayerBeta window; computer-use diagnostics report Windows Session 0. Pixel review is blocked, not passed. |
-| Publication | Current remediation/docs are local. Push the exact tested source, verify remote SHA and CI, and request a fresh CodeRabbit review. Keep PR open; exclude private local captures, credentials and scratch artifacts. |
+| Current-source local gate | Pinned Lune 0.11.2 gate passes after the 25-comment review fixes: 18 Python tests, 14 offline fixture files, 128 integrated core cases, 63 compiled Luau files, and source-generation stability. Exact source/artifact hashes are in `dist/manifest.json`. |
+| Native contracts and file smoke | The last c7369a3 demo ran, but it is not this source hash. Current client `30852` is listed, but a tagged read-only preflight and `potagent run info`/`caps` returned no DataModel/console output; final native tests must wait for a usable in-game session. |
+| Visual quality | `potagent shot` fails with `no window for process RobloxPlayerBeta`, and computer-use capture fails during backend session setup. Pixel review is blocked, not passed. |
+| Publication | Push and PR CI passed at the earlier source commit `a698af3`. The 25 requested follow-up fixes now pass the local gate; verify their exact PR head, remote checks and fresh review on GitHub. PR #1 remains open. |
 
 ## Review state
 
-The initial PR review at commit `98c5cb2` requested changes in 66 inline comments. Each was matched against current local HEAD and either fixed with regression coverage or verified as already safe/stale. The autoload-target ordering finding was already implemented and covered. No fresh CodeRabbit review or approval exists for this current local tree yet.
+The initial PR review at commit `98c5cb2` contained 66 inline comments; 63 were fixed and three verified already safe/stale. The fresh review on source commit `a698af369238344e329f06af4e2a348c296a21dd` requested changes with 25 inline comments. All 25 were verified and fixed locally with focused regressions; the post-review pinned gate passes. No approval is claimed for the follow-up changes; consult GitHub for the latest PR head, checks and review state.
 
 ## Distribution status
 
@@ -37,7 +37,7 @@ Source and examples are in PR #1; there is no release tag. The repository curren
 
 ## Execution boundary
 
-The offline review and pinned gate are complete. The user authorized a UI-only preview; the last committed c7369a3 showcase was loaded, but it predates the final fixes. The attached client now has no readable DataModel and the Windows host is in Session 0, so do not dispatch again or infer final-generation native/pixel acceptance from that earlier preview.
+The full pinned local gate now passes for the post-review source tree. The user authorized a UI-only preview; the last c7369a3 showcase predates these fixes. Current client `30852` returns no DataModel/output, `potagent shot` finds no RobloxPlayerBeta window, and computer-use capture cannot start. Do not infer current-source native or pixel acceptance from the earlier preview; resume only when a usable verified client/window is available.
 
 ## Evidence policy
 

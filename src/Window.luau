@@ -177,9 +177,19 @@ function Section:_addCustom(constructor, options)
     for _, child in ipairs(container:GetChildren()) do roots[child] = true end
     local descendants = {}
     for _, child in ipairs(library.Layer:GetDescendants()) do descendants[child] = true end
+    local nestedWidgets = {}
     local sectionContext = setmetatable({Scope = attempt}, {__index = function(_, name)
         local value = self[name]
-        if type(value) == "function" then return function(_, ...) return value(self, ...) end end
+        if type(value) == "function" then
+            return function(_, ...)
+                local result = value(self, ...)
+                if type(result) == "table" and result.Section == self and type(result.Destroy) == "function" and not nestedWidgets[result] then
+                    nestedWidgets[result] = true
+                    attempt:Give(result)
+                end
+                return result
+            end
+        end
         return value
     end})
     local created
@@ -219,51 +229,52 @@ function Section:_addCustom(constructor, options)
         library:_RegisterWidget(handle)
         self.Widgets[#self.Widgets + 1] = handle
         self:Refresh(true)
+        for widget in pairs(nestedWidgets) do attempt:Remove(widget) end
         return handle
     end, debug.traceback)
     if not ok then
         local owned = created and self.Scope.ByItem[created] ~= nil
-        if owned then
-            self.Scope:Clean(created)
-        else
-            local rollbackRoots, seen = {}, {}
-            local function add(root)
-                if typeof(root) == "Instance" and not seen[root] then
-                    seen[root] = true
-                    rollbackRoots[#rollbackRoots + 1] = root
-                end
-            end
-            if type(created) == "table" then add(created.Root) end
-            for _, record in ipairs(attempt.Items) do add(record.Item) end
-            for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
-            local retained = {}
-            local function retain(root)
-                if typeof(root) == "Instance" then retained[root] = true end
-            end
-            for _, window in ipairs(library.Windows or {}) do
-                retain(window.Root)
-                retain(window.RestoreHandle)
-            end
-            for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
-            for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
-                retain(record.Root)
-                retain(record.Backdrop)
-            end
-            for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
-            for _, child in ipairs(library.Layer:GetDescendants()) do
-                if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
-            end
-            for _, root in ipairs(rollbackRoots) do
-                library.Animation:CancelTree(root)
-                library.Theme:UnbindTree(root)
-                library.Layout:UnbindTree(root)
-            end
-            for _, root in ipairs(rollbackRoots) do
-                library:_DisposeTree(root)
-                attempt:Remove(root)
-            end
-            attempt:Destroy()
+        if owned then self.Scope:Clean(created) end
+        for widget in pairs(nestedWidgets) do
+            if attempt.ByItem[widget] then attempt:Clean(widget) end
         end
+        local rollbackRoots, seen = {}, {}
+        local function add(root)
+            if typeof(root) == "Instance" and not seen[root] then
+                seen[root] = true
+                rollbackRoots[#rollbackRoots + 1] = root
+            end
+        end
+        if not owned and type(created) == "table" then add(created.Root) end
+        for _, record in ipairs(attempt.Items) do add(record.Item) end
+        for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
+        local retained = {}
+        local function retain(root)
+            if typeof(root) == "Instance" then retained[root] = true end
+        end
+        for _, window in ipairs(library.Windows or {}) do
+            retain(window.Root)
+            retain(window.RestoreHandle)
+        end
+        for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
+        for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
+            retain(record.Root)
+            retain(record.Backdrop)
+        end
+        for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
+        for _, child in ipairs(library.Layer:GetDescendants()) do
+            if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
+        end
+        for _, root in ipairs(rollbackRoots) do
+            library.Animation:CancelTree(root)
+            library.Theme:UnbindTree(root)
+            library.Layout:UnbindTree(root)
+        end
+        for _, root in ipairs(rollbackRoots) do
+            library:_DisposeTree(root)
+            attempt:Remove(root)
+        end
+        attempt:Destroy()
         library.Loaded = loaded
         self.Reflowing = false
         local refreshed, detail = pcall(self.Refresh, self)

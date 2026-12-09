@@ -8,6 +8,8 @@ local files = {}
 local denyMarkerWrites = false
 local denyConfigWrites = false
 local pauseConfigWrite = false
+local pauseMarkerWrite = false
+local pauseConfigRead = false
 local getService = environment.game.GetService
 function environment.game:GetService(name)
     if name == "HttpService" then
@@ -19,13 +21,24 @@ function environment.game:GetService(name)
     return getService(self, name)
 end
 environment.isfile = function(path) return files[path] ~= nil end
-environment.readfile = function(path) assert(files[path], "fixture file not found"); return files[path] end
+environment.readfile = function(path)
+    if pauseConfigRead and path:sub(-7) == "/B.json" then
+        pauseConfigRead = false
+        coroutine.yield("read paused")
+    end
+    assert(files[path], "fixture file not found")
+    return files[path]
+end
 environment.writefile = function(path, value)
     assert(not (denyMarkerWrites and path:find("autoload.txt", 1, true)), "intentional marker write denial")
     assert(not (denyConfigWrites and path:sub(-5) == ".json"), "intentional config write denial")
     if pauseConfigWrite and path:sub(-5) == ".json" then
         pauseConfigWrite = false
         coroutine.yield("write paused")
+    end
+    if pauseMarkerWrite and path:find("autoload.txt", 1, true) then
+        pauseMarkerWrite = false
+        coroutine.yield("marker write paused")
     end
     files[path] = value
 end
@@ -51,6 +64,8 @@ local function test(name, callback)
     denyMarkerWrites = false
     denyConfigWrites = false
     pauseConfigWrite = false
+    pauseMarkerWrite = false
+    pauseConfigRead = false
     local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
     if ok and #warnings > 0 then ok = false; detail = table.concat(warnings, "\n") end
     if ok then passed += 1 else failed += 1 end
@@ -124,6 +139,117 @@ test("newer autosave retries after an in-flight save completes", function()
         ui.Runtime:Step(0.5)
         local values, loaded = ui.Config:Load("A")
         assert(loaded and values.value == 2, "retried autosave did not persist the newest snapshot")
+    end)
+end)
+
+test("newer failed autosave survives an older marker completion", function()
+    withSession(function(ui)
+        ui.Loaded = {value = 1}
+        pauseMarkerWrite = true
+        local first = coroutine.create(function()
+            return ui:SaveConfig()
+        end)
+        local started, reason = coroutine.resume(first)
+        assert(started and reason == "marker write paused", "first save did not pause inside its marker transport")
+        ui.Loaded = {value = 2}
+        ui:_QueueSave()
+        denyConfigWrites = true
+        ui.Runtime:Step(0.5)
+        assert(ui.Dirty and ui.PendingSave == nil, "newer failed autosave did not remain dirty")
+        assert(coroutine.resume(first), "older marker write did not finish")
+        assert(ui.Loaded.value == 2, "older marker completion restored its stale snapshot")
+        assert(ui.Dirty, "older marker completion cleared newer unsaved work")
+        assert(ui.PendingSave ~= nil, "older marker completion did not retry newer unsaved work")
+        local switched, switchReason = ui:LoadConfig("B")
+        assert(switched == false and type(switchReason) == "string" and switchReason:find("pending save failed", 1, true), "older marker completion allowed a profile switch")
+        denyConfigWrites = false
+        assert(ui:SaveConfig())
+    end)
+end)
+
+test("profile switches wait for the newest outgoing revision", function()
+    withSession(function(ui)
+        ui.Loaded = {value = 1}
+        ui:_QueueSave()
+        pauseConfigWrite = true
+        local switch = coroutine.create(function()
+            return ui:LoadConfig("B")
+        end)
+        local started, reason = coroutine.resume(switch)
+        assert(started and reason == "write paused", "outgoing save did not pause inside its transport")
+        ui.Loaded = {value = 2}
+        ui:_QueueSave()
+        local completed, switched, switchReason = coroutine.resume(switch)
+        assert(completed, "profile switch coroutine did not finish")
+        assert(switched == false and type(switchReason) == "string", "profile switch accepted a stale outgoing save")
+        assert(ui.Config.Profile == "A", "profile switch changed the active profile before latest outgoing data saved")
+        assert(ui.Dirty and ui.PendingSave ~= nil, "profile switch discarded the outgoing retry")
+        ui.Runtime:Step(0.5)
+        local values, loaded = ui.Config:Load("A")
+        assert(loaded and values.value == 2, "outgoing retry did not save the newest revision to profile A")
+    end)
+end)
+
+test("profile switches preserve edits made while the incoming profile read is paused", function()
+    withSession(function(ui)
+        ui.Loaded = {value = 1}
+        ui:_QueueSave()
+        pauseConfigRead = true
+        local switch = coroutine.create(function()
+            return ui:LoadConfig("B")
+        end)
+        local started, reason = coroutine.resume(switch)
+        assert(started and reason == "read paused", "incoming profile read did not pause")
+        ui.Loaded = {value = 9}
+        ui:_QueueSave()
+        local completed, switched, switchReason = coroutine.resume(switch)
+        assert(completed, "profile switch coroutine did not finish")
+        assert(switched == false and type(switchReason) == "string", "profile switch accepted an edit made during incoming read")
+        assert(ui.Config.Profile == "A" and ui.Loaded.value == 9, "profile switch replaced outgoing state before retry")
+        assert(ui.Dirty and ui.PendingSave ~= nil, "profile switch discarded the outgoing retry after incoming read")
+        ui.Runtime:Step(0.5)
+        local values, loaded = ui.Config:Load("A")
+        assert(loaded and values.value == 9, "outgoing retry did not preserve the edit made during incoming read")
+    end)
+end)
+
+test("profile switches reject an external save already in progress", function()
+    withSession(function(ui)
+        ui.Loaded = {value = 1}
+        pauseConfigWrite = true
+        local save = coroutine.create(function()
+            return ui:SaveConfig()
+        end)
+        local started, reason = coroutine.resume(save)
+        assert(started and reason == "write paused", "external save did not pause inside its transport")
+        local switched, switchReason = ui:LoadConfig("B")
+        assert(switched == false and type(switchReason) == "string", "profile switch ran while another save was in progress")
+        assert(ui.Config.Profile == "A", "profile switch changed the active profile during another save")
+        assert(coroutine.resume(save), "external save did not finish")
+        assert(ui.Config.Profile == "A" and ui.Loaded.value == 1, "external save did not finish on the outgoing profile")
+    end)
+end)
+
+test("profile switches recheck saves started during an incoming read", function()
+    withSession(function(ui)
+        pauseConfigRead = true
+        local load = coroutine.create(function()
+            return ui:LoadConfig("B")
+        end)
+        local started, reason = coroutine.resume(load)
+        assert(started and reason == "read paused", "incoming profile read did not pause")
+        pauseConfigWrite = true
+        local save = coroutine.create(function()
+            return ui:SaveConfig()
+        end)
+        local saving, saveReason = coroutine.resume(save)
+        assert(saving and saveReason == "write paused", "external save did not pause inside its transport")
+        local completed, switched, switchReason = coroutine.resume(load)
+        assert(completed, "profile switch coroutine did not finish")
+        assert(switched == false and type(switchReason) == "string", "profile switch ignored a save started during its incoming read")
+        assert(ui.Config.Profile == "A" and ui.Saving, "profile switch changed state while the external save was active")
+        assert(coroutine.resume(save), "external save did not finish")
+        assert(ui.Config.Profile == "A" and not ui.Saving, "external save did not finish on the outgoing profile")
     end)
 end)
 

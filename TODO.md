@@ -22,13 +22,14 @@
 
 ## Final release gates
 
-- [x] Reconcile the 66 findings from the initial CodeRabbit review against current HEAD; 63 were fixed and three were verified already-safe/stale. Fresh review remains pending.
-- [x] Freeze exact source, regenerate bundle/contracts/manifest and pass the pinned local compiler/offline gate. Source hash: `6628da5968ba522966b22d605783b0c8ecdfdae12802551c13791abba3847b3e`.
-- [ ] Push remediation and docs; verify exact remote SHA, required CI and an updated review state. Keep the PR open; do not merge/tag without approval.
-- [ ] After the offline gate is frozen, stage/hash the matching bundle/model and execute native contracts plus real file/read-back smoke. Current attached client has no readable DataModel, so this is blocked.
+- [x] Reconcile the 66 findings from the initial CodeRabbit review against the implementation commit; 63 were fixed and three verified already-safe/stale.
+- [x] Reconcile the 25 additional inline comments from the fresh review on `a698af3` (review state: changes requested); all were verified and fixed locally with focused regressions.
+- [x] Freeze the post-review source, regenerate bundle/contracts, and pass the pinned local compiler/offline gate. Module-source hash: `f5a734e5a10593ee36fee281fb917e39a08d755576c1f0b34c763a39e8e8ced0`; source-tree hash: `6a222c68d0bea37bb07e75dd54d8125dfca9e7e7fafc3906e14bc51cc514c90b`.
+- [>] Publish the verified post-review source/docs to PR #1 and check exact head SHA, CI and follow-up review status. `a698af3` remains the last confirmed remote head; keep the PR open and do not merge/tag.
+- [ ] After the offline gate is frozen, stage/hash the matching bundle/model and execute native contracts plus real file/read-back smoke. The connected client currently returns no DataModel/console output, so this remains blocked.
 - [ ] Verify real RightShift hide/show, text focus, minimized restore, pointer routing, drag, hold/release and cursor restoration.
-- [ ] Inspect fresh current-generation screenshots and base-layout geometry across pages/scales. Host capture is blocked by Windows Session 0; do not infer pixels from the c7369a3 preview.
+- [ ] Inspect fresh current-generation screenshots and base-layout geometry across pages/scales. No Roblox window is capturable and computer-use setup fails; do not infer pixels from the c7369a3 preview.
 - [ ] Choose a distribution/license policy before tagging or accepting third-party commercial redistribution; no LICENSE is currently present.
-- [x] Update `dist/manifest.json`, `VERIFICATION.md`, `docs/STATUS.md` and this ledger with the exact local gate identity and remaining limits.
+- [x] Regenerate `dist/manifest.json`, `VERIFICATION.md`, `docs/STATUS.md` and this ledger with exact local gate identity and remaining limits.
 
 The user requested a UI preview; a tagged c7369a3 showcase was executed and reported 92 samples, 144 widgets and 21 palette tokens with zero reported overlaps/errors. That snapshot predates the final integrated source. The current client stopped returning DataModel output before final-source acceptance. Do not mark physical or visual gates complete from compile passes, Lune fixtures, private dispatcher calls or old run files. Unsupported direct YouTube/HTTP media remains explicitly rejected; collision checks cover cooperating/explicit GUI only, not arbitrary script hooks.

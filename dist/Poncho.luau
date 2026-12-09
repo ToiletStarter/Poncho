@@ -1731,16 +1731,17 @@ function Config:Save(values, profile)
     if values == nil then
         values = self.Values
     end
-    local valueSnapshot = clone(values)
-    local metadataSnapshot = clone(self.Metadata or {})
-    local validValues, valueDetail = validateConfigTable(valueSnapshot, "config values")
+    local metadata = self.Metadata or {}
+    local validValues, valueDetail = validateConfigTable(values, "config values")
     if not validValues then
         return fail(self, valueDetail)
     end
-    local validMetadata, metadataDetail = validateConfigTable(metadataSnapshot, "metadata")
+    local validMetadata, metadataDetail = validateConfigTable(metadata, "metadata")
     if not validMetadata then
         return fail(self, metadataDetail)
     end
+    local valueSnapshot = clone(values)
+    local metadataSnapshot = clone(metadata)
     local target = self:NormalizeProfile(profile)
     if not target then
         return fail(self, "invalid profile name")
@@ -2202,6 +2203,11 @@ function ContextMenu:Open(widget, point)
         end
     end
     if #entries == 0 then return nil end
+    if widget.Destroyed or widget.Enabled == false then return nil end
+    if type(library.CanInteract) == "function" then
+        if library:CanInteract(widget.Root) == false then return nil end
+        if point and Util.Contains(widget.Root, point) and library:CanInteract(widget.Root, point) == false then return nil end
+    end
     local record
     record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
         local title = library.Layout:Text(content, widget.Name or "Control", {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold, Size = 13})
@@ -2334,7 +2340,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -2573,9 +2579,10 @@ end
 
 function Poncho:_SetFlag(flag, value, noConfig, silent)
     if not noConfig then self.Loaded[flag] = Util.Copy(value) end
-    if self.Applying and not silent then
+    if self.Applying then
         self.DeferredFlags = self.DeferredFlags or {}
         self.DeferredFlags[flag] = true
+        if not silent then self.DeferredAutosave = true end
     end
     if self.StateChanged and not self.Applying then self.StateChanged:Fire(flag, Util.Copy(value)) end
     if not silent then
@@ -3054,8 +3061,15 @@ function Poncho:_ApplyMetadata(metadata)
 end
 
 function Poncho:SaveConfig(profile)
+    if self.Saving then return false, "save already in progress" end
     if self.PendingSave then self.PendingSave:Cancel(); self.PendingSave = nil end
+    self.Saving = true
+    local function finish(ok, detail)
+        self.Saving = false
+        return ok, detail
+    end
     local revision = self.DirtyRevision or 0
+    local markerProfile = profile or self.Config.Profile
     local captured, values, metadata = xpcall(function()
         local snapshot = Util.Copy(self.Loaded)
         for _, widget in ipairs(self.Widgets) do
@@ -3063,33 +3077,36 @@ function Poncho:SaveConfig(profile)
         end
         return snapshot, self:_Metadata()
     end, debug.traceback)
-    if not captured then self:_Error(values); return false, tostring(values) end
+    if not captured then self:_Error(values); return finish(false, tostring(values)) end
     local valid, validation = self.Config:SetMetadata(metadata)
-    if not valid then self:_Error(validation); return false, validation end
+    if not valid then self:_Error(validation); return finish(false, validation) end
     local ok, detail = self.Config:Save(values, profile)
     if ok then
-        local current = (self.DirtyRevision or 0) == revision
-        if current then self.Loaded = Util.Copy(values) end
         if self.AutoloadEnabled then
             local startup = self.Config:GetAutoload()
             if not startup or not self.Config:IsFile(self.Config:Path(startup)) then
-                local marked, reason = self.Config:SetAutoload(self.Config.Profile)
+                local marked, reason = self.Config:SetAutoload(markerProfile)
                 if not marked then
+                    local current = (self.DirtyRevision or 0) == revision
+                    if current then self.Loaded = Util.Copy(values) end
                     self.Dirty = true
                     if not current then self:_QueueSave() end
                     detail = "profile saved, autoload update failed: " .. tostring(reason)
                     self:_Error(detail)
-                    return false, detail
+                    return finish(false, detail)
                 end
             end
         end
-        if current then self.Dirty = false
+        local current = (self.DirtyRevision or 0) == revision
+        if current then
+            self.Loaded = Util.Copy(values)
+            self.Dirty = false
         else
             self.Dirty = true
             self:_QueueSave()
         end
     else self:_Error(detail) end
-    return ok, detail
+    return finish(ok, detail)
 end
 
 function Poncho:ApplyConfig(values)
@@ -3129,6 +3146,7 @@ function Poncho:ApplyConfig(values)
         end
         self.Applying = false
         self.DeferredFlags = nil
+        self.DeferredAutosave = nil
         if #failures > 0 and self.StateChanged then
             for _, planned in ipairs(plan) do self.StateChanged:Fire(planned.Widget.Flag, Util.Copy(self.Loaded[planned.Widget.Flag])) end
         end
@@ -3137,6 +3155,7 @@ function Poncho:ApplyConfig(values)
     end
     self.Applying = true
     self.DeferredFlags = nil
+    self.DeferredAutosave = nil
     for index, item in ipairs(plan) do
         local called, applied, detail = pcall(item.Widget.Set, item.Widget, item.Value, true)
         if not called or applied == false then return rollback(tostring(called and detail or applied), index) end
@@ -3162,7 +3181,9 @@ function Poncho:ApplyConfig(values)
         if captured then item.Live = Util.Copy(live) else self:_Error(live) end
     end
     local deferred = self.DeferredFlags
+    local deferredAutosave = self.DeferredAutosave
     self.DeferredFlags = nil
+    self.DeferredAutosave = nil
     self.Applying = false
     if self.StateChanged then
         local planned = {}
@@ -3176,7 +3197,7 @@ function Poncho:ApplyConfig(values)
             if not planned[flag] then self.StateChanged:Fire(flag, Util.Copy(self.Loaded[flag])) end
         end
     end
-    if deferred and next(deferred) then self:_QueueSave() end
+    if deferredAutosave then self:_QueueSave() end
     return true
 end
 
@@ -3193,16 +3214,15 @@ function Poncho:ClearAutoload()
 end
 
 function Poncho:LoadConfig(profile)
+    if self.Saving then return false, "save already in progress" end
     if self.PendingSave or self.Dirty then
         local saved, reason = self:SaveConfig()
         if not saved then return false, "pending save failed: " .. tostring(reason) end
+        if self.PendingSave or self.Dirty then return false, "pending save changed during save" end
     end
     self:_ClosePopups(); self.Input:CancelCapture(); self.Input:CancelDrag()
     local previous = {Profile = self.Config.Profile, Values = Util.Copy(self.Config.Values), Metadata = self.Config:GetMetadata(), Migration = self.Config.LastMigration}
-    local values, ok, detail = self.Config:Load(profile)
-    if not ok then return false, self.Config.LastError or detail end
-    local applied, reason = self:ApplyConfig(values)
-    if not applied then
+    local function restore(reason)
         self.Config.Profile = previous.Profile
         self.Config.Values = previous.Values
         self.Config.Metadata = previous.Metadata
@@ -3210,6 +3230,12 @@ function Poncho:LoadConfig(profile)
         self.Config.LastError = reason
         return false, reason
     end
+    local values, ok, detail = self.Config:Load(profile)
+    if not ok then return false, self.Config.LastError or detail end
+    if self.Saving then return restore("save started during load") end
+    if self.PendingSave or self.Dirty then return restore("pending save changed during load") end
+    local applied, reason = self:ApplyConfig(values)
+    if not applied then return restore(reason) end
     self:_ApplyMetadata(self.Config:GetMetadata())
     for _, window in ipairs(self.Windows) do window:Restore(self.LoadedWindows[window.PersistenceKey]) end
     return true
@@ -6059,12 +6085,18 @@ function Popup:_position(record)
 end
 
 function Popup:Open(owner, anchor, size, builder, options)
-    if self.Destroyed or (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed)) then
+    local function valid()
+        return not self.Destroyed and not (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed))
+    end
+    if not valid() then
         return nil
     end
     self:Close(true)
     for _, record in ipairs(table.clone(self.Entries)) do
         record:Destroy()
+    end
+    if not valid() then
+        return nil
     end
     options = options or {}
     local library = self.Library
@@ -6163,6 +6195,10 @@ function Popup:Open(owner, anchor, size, builder, options)
         owner.Scope:Give(record)
     else
         self.Scope:Give(record)
+    end
+    if not valid() or record.Destroyed then
+        if not record.Destroyed then record:Destroy() end
+        return nil
     end
     self:_position(record)
     local ok, detail = xpcall(function()
@@ -7463,7 +7499,7 @@ local function bindable(self, options)
                     self.Active = active == true
                     if self.Kind == "Toggle" then self:Set(self.Active) end
                 end
-                if self.Kind == "Keybind" then
+                if self.Kind == "Keybind" and not (silent and phase == "Initial") then
                     self.Activated:Fire(self.Active, self)
                     Util.Safe(self.ActivationCallback, self.Active, self)
                 end
@@ -7631,7 +7667,7 @@ function Widgets.Button(context, options)
     end
     function self:_CompleteHold(hold)
         if self.Hold ~= hold or hold.Activated then return false end
-        if hold.Pointer and not self:_CanInteract(button, hold.Point, false) then
+        if hold.Pointer and (not hold.Point or not Util.Contains(button, hold.Point) or not self:_CanInteract(button, hold.Point, false)) then
             self:_CancelHold()
             return false
         end
@@ -8488,9 +8524,19 @@ function Section:_addCustom(constructor, options)
     for _, child in ipairs(container:GetChildren()) do roots[child] = true end
     local descendants = {}
     for _, child in ipairs(library.Layer:GetDescendants()) do descendants[child] = true end
+    local nestedWidgets = {}
     local sectionContext = setmetatable({Scope = attempt}, {__index = function(_, name)
         local value = self[name]
-        if type(value) == "function" then return function(_, ...) return value(self, ...) end end
+        if type(value) == "function" then
+            return function(_, ...)
+                local result = value(self, ...)
+                if type(result) == "table" and result.Section == self and type(result.Destroy) == "function" and not nestedWidgets[result] then
+                    nestedWidgets[result] = true
+                    attempt:Give(result)
+                end
+                return result
+            end
+        end
         return value
     end})
     local created
@@ -8530,51 +8576,52 @@ function Section:_addCustom(constructor, options)
         library:_RegisterWidget(handle)
         self.Widgets[#self.Widgets + 1] = handle
         self:Refresh(true)
+        for widget in pairs(nestedWidgets) do attempt:Remove(widget) end
         return handle
     end, debug.traceback)
     if not ok then
         local owned = created and self.Scope.ByItem[created] ~= nil
-        if owned then
-            self.Scope:Clean(created)
-        else
-            local rollbackRoots, seen = {}, {}
-            local function add(root)
-                if typeof(root) == "Instance" and not seen[root] then
-                    seen[root] = true
-                    rollbackRoots[#rollbackRoots + 1] = root
-                end
-            end
-            if type(created) == "table" then add(created.Root) end
-            for _, record in ipairs(attempt.Items) do add(record.Item) end
-            for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
-            local retained = {}
-            local function retain(root)
-                if typeof(root) == "Instance" then retained[root] = true end
-            end
-            for _, window in ipairs(library.Windows or {}) do
-                retain(window.Root)
-                retain(window.RestoreHandle)
-            end
-            for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
-            for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
-                retain(record.Root)
-                retain(record.Backdrop)
-            end
-            for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
-            for _, child in ipairs(library.Layer:GetDescendants()) do
-                if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
-            end
-            for _, root in ipairs(rollbackRoots) do
-                library.Animation:CancelTree(root)
-                library.Theme:UnbindTree(root)
-                library.Layout:UnbindTree(root)
-            end
-            for _, root in ipairs(rollbackRoots) do
-                library:_DisposeTree(root)
-                attempt:Remove(root)
-            end
-            attempt:Destroy()
+        if owned then self.Scope:Clean(created) end
+        for widget in pairs(nestedWidgets) do
+            if attempt.ByItem[widget] then attempt:Clean(widget) end
         end
+        local rollbackRoots, seen = {}, {}
+        local function add(root)
+            if typeof(root) == "Instance" and not seen[root] then
+                seen[root] = true
+                rollbackRoots[#rollbackRoots + 1] = root
+            end
+        end
+        if not owned and type(created) == "table" then add(created.Root) end
+        for _, record in ipairs(attempt.Items) do add(record.Item) end
+        for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
+        local retained = {}
+        local function retain(root)
+            if typeof(root) == "Instance" then retained[root] = true end
+        end
+        for _, window in ipairs(library.Windows or {}) do
+            retain(window.Root)
+            retain(window.RestoreHandle)
+        end
+        for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
+        for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
+            retain(record.Root)
+            retain(record.Backdrop)
+        end
+        for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
+        for _, child in ipairs(library.Layer:GetDescendants()) do
+            if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
+        end
+        for _, root in ipairs(rollbackRoots) do
+            library.Animation:CancelTree(root)
+            library.Theme:UnbindTree(root)
+            library.Layout:UnbindTree(root)
+        end
+        for _, root in ipairs(rollbackRoots) do
+            library:_DisposeTree(root)
+            attempt:Remove(root)
+        end
+        attempt:Destroy()
         library.Loaded = loaded
         self.Reflowing = false
         local refreshed, detail = pcall(self.Refresh, self)

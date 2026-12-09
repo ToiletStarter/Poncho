@@ -71,8 +71,9 @@ Every widget accepts the applicable subset of:
 
 - `Name`, unique optional `Flag`, `Default`, `NoConfig`, `Disabled`, `Tooltip`, `Callback`, `Height`, `ControlWidth`.
 - `Tooltip` text is revealed only from the explicit information `i`; `SetTooltip(text)` updates it. Ordinary row hover never opens the description.
-- `Callback(value, handle)` and `handle:OnChanged(callback)` receive actual committed widget values. Silent programmatic updates suppress user callbacks.
-- Most handles expose `Get()`, `Set(value, silent)`, `Serialize()`, `Validate(value)`, `OnChanged(callback)`, `SetVisible(boolean)`, `IsVisible()`, `SetEnabled(boolean)`, `SetTooltip(text)`, `Refresh(width)`, and `Destroy()`. Specialized controls add methods below. `Set` returns `true` or `false, reason` when validation rejects a value.
+- Value widgets call `Callback(value, handle)` and each `handle:OnChanged(callback)` subscriber with committed values. `Set(value, true)` updates value/flag state silently and calls neither notification path.
+- Button and Keybind callbacks intentionally use different contracts; see their sections below.
+- Most value handles expose `Get()`, `Set(value, silent)`, `Serialize()`, `Validate(value)`, `OnChanged(callback)`, `SetVisible(boolean)`, `IsVisible()`, `SetEnabled(boolean)`, `SetTooltip(text)`, `Refresh(width)`, and `Destroy()`. Specialized controls add methods below. `Set` returns `true` or `false, reason` when validation rejects a value.
 - `DependsOn(flag, expected)` hides/disables eligibility based on exact values or a predicate; omit expected for `true`. `ClearDependencies()` removes those observers.
 - `NoConfig = true` excludes transient presentation state from profile serialization.
 
@@ -86,7 +87,7 @@ Every widget accepts the applicable subset of:
 
 `section:Button({Name, Text, Callback, HoldDuration, DoubleAction, ...})`
 
-`HoldDuration` adds a timed progress wash; release/cancel does not invoke the callback early. `DoubleAction = {Window = seconds, Callback = fn}` opts into a two-click action window; otherwise clicks perform the single callback. `handle:Activate(elapsed)` is the programmatic activation seam and is independent of pointer occlusion. Pointer-triggered actions still check frontmost eligibility.
+`HoldDuration` adds a timed progress wash; release/cancel does not invoke the callback early. `DoubleAction = {Window = seconds, Callback = fn}` opts into a two-click action window; otherwise clicks perform the single callback. Buttons are action-only: a completed action calls `Callback(handle)`, and a completed double action calls `DoubleAction.Callback(handle)`, not `Callback(value, handle)`. `handle:Activate(elapsed)` is the programmatic activation seam and is independent of pointer occlusion; `Set(..., silent)` does not activate the button. Pointer-triggered actions still check frontmost eligibility.
 
 ### Slider
 
@@ -110,7 +111,7 @@ Accepts Roblox `Color3`, `#RGB`/`#RRGGBB`, or normalized `{R, G, B, A}` channel 
 
 `section:Keybind({Name, Flag, Default, Binding, Mode, Callback, ...})`
 
-Accepts keys, supported mouse buttons, and modifier chords through the common parser. `Capture()` listens for a replacement binding; Escape/focus loss/timeout cancels without losing the previous binding, and Backspace clears. `GetBinding()`, `BindingSpec()`, `GetMode()`, `SetKeybind(value)`, `SetMode(mode)`, and `Clear()` are the supported methods. Never serialize a display label in place of the canonical binding.
+Accepts keys, supported mouse buttons, and modifier chords through the common parser. `Capture()` listens for a replacement binding; Escape/focus loss/timeout cancels without losing the previous binding, and Backspace clears. `Callback(active)` receives the boolean active state from dispatcher input, while `handle:OnChanged(callback)` reports committed binding/mode edits as `(canonicalBindingLabel, handle)`. `Set`, `SetKeybind`, and `SetMode` accept `silent`; when true, their programmatic binding updates suppress those change notifications. `GetBinding()`, `BindingSpec()`, `GetMode()`, `SetKeybind(value)`, `SetMode(mode)`, and `Clear()` are the supported methods. Never serialize a display label in place of the canonical binding.
 
 ### Input, Label, Warning
 
@@ -143,6 +144,7 @@ Appearance presets: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, N
 
 - `SaveConfig(profile?)`, `LoadConfig(profile?)`, `ApplyConfig(values)`, `SetAutoload(profile)`, `ClearAutoload()`, `CopyConfig()`, and `ImportConfig(text)` operate on the configured workspace profile store.
 - Config writes are validated/read back; profiles use a versioned bounded JSON envelope. Names/paths are not arbitrary filesystem paths.
+- `ImportConfig` validates values before applying them and attempts to restore previously applied widgets after a later failure. Restoration is not guaranteed for custom widgets: if one rejects its old value, the failure reason includes `rollback incomplete` and live values may need inspection.
 - `GetFlag(flag)` returns a live widget value or cached loaded value when available. `GetWidget(flag)` can be nil if not registered. `SetFlag(flag, value, silent)` requires a live widget and validates through it. `OnFlagChanged(flag, callback)` can be subscribed before registration and returns a disconnectable handle.
 - Window geometry, theme/appearance and supported library metadata are serialized with values. Custom persistent widgets must implement the documented `Get`/`Set`/`Validate`/serialization behavior; use `NoConfig = true` for stateless previews.
 

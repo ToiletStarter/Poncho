@@ -96,8 +96,9 @@ class CiRunnerContract(unittest.TestCase):
     def test_resolve_tool_makes_path_lookup_absolute(self):
         ci = load_ci()
         expected = Path("tools/lune").resolve()
-        with patch.object(ci.shutil, "which", return_value="tools/lune"):
-            resolved = ci.resolve_tool(None, "LUNE", ("lune",), required=True)
+        with patch.dict(os.environ, {"LUNE": ""}):
+            with patch.object(ci.shutil, "which", return_value="tools/lune"):
+                resolved = ci.resolve_tool(None, "LUNE", ("lune",), required=True)
         self.assertEqual(resolved, expected)
 
     def test_source_tree_hash_changes_when_a_source_file_changes(self):

@@ -300,7 +300,7 @@ local function bindable(self, options)
                     self.Active = active == true
                     if self.Kind == "Toggle" then self:Set(self.Active) end
                 end
-                if self.Kind == "Keybind" then
+                if self.Kind == "Keybind" and not (silent and phase == "Initial") then
                     self.Activated:Fire(self.Active, self)
                     Util.Safe(self.ActivationCallback, self.Active, self)
                 end
@@ -468,7 +468,7 @@ function Widgets.Button(context, options)
     end
     function self:_CompleteHold(hold)
         if self.Hold ~= hold or hold.Activated then return false end
-        if hold.Pointer and not self:_CanInteract(button, hold.Point, false) then
+        if hold.Pointer and (not hold.Point or not Util.Contains(button, hold.Point) or not self:_CanInteract(button, hold.Point, false)) then
             self:_CancelHold()
             return false
         end

@@ -4,6 +4,18 @@ local Roblox = require("@lune/roblox")
 local Mock = require("./mock_ui")
 
 local environment, warnings, service, heartbeat = Mock.environment()
+local nativeType = type
+local strictInputs = setmetatable({}, {__mode = "k"})
+local mockInput = Mock.input
+Mock.input = function(...)
+    local input, setPoint = mockInput(...)
+    strictInputs[input] = true
+    return input, setPoint
+end
+environment.type = function(value)
+    if strictInputs[value] then return "userdata" end
+    return nativeType(value)
+end
 local modules = {}
 local function loadModule(name)
     if modules[name] then return modules[name] end
@@ -95,8 +107,6 @@ local function makeLibrary()
     return library, context
 end
 
-local function mouse(kind, point) return {UserInputType = kind, KeyCode = nil, Position = point} end
-
 local function makeWindow(library)
     local root = Util.Create("Frame", {Position = U2.fromOffset(40, 40), Size = U2.fromOffset(440, 500)}, library.Layer)
     local window = setmetatable({Library = library, Scope = library.Scope:Give(Ownership.new()), Root = root, Scale = {Scale = 1}, MinimumSize = V2.new(320, 240), LogicalSize = V2.new(440, 500), NormalSize = V2.new(440, 500), Destroyed = false}, Window)
@@ -107,6 +117,7 @@ end
 test("strict native-like input does not require invented pointer properties", function()
     local library = makeLibrary()
     local input = Mock.input(Enum.UserInputType.MouseButton1, V3.new(10, 10, 0))
+    assert(not pcall(function() return input.Name end), "strict fixture exposed an invented InputObject property")
     local token = library.Input:Drag({}, input, function() end)
     assert(token.Drag.Active)
     token:Cancel()
@@ -116,10 +127,10 @@ end)
 test("dispatcher movement drives actual window resize consumer", function()
     local library = makeLibrary()
     local window = makeWindow(library)
-    window:BeginResize(mouse(Enum.UserInputType.MouseButton1, V3.new(200, 200, 0)))
-    service.InputChanged:Fire(mouse(Enum.UserInputType.MouseMovement, V3.new(250, 240, 0)), false)
+    window:BeginResize(Mock.input(Enum.UserInputType.MouseButton1, V3.new(200, 200, 0)))
+    service.InputChanged:Fire(Mock.input(Enum.UserInputType.MouseMovement, V3.new(250, 240, 0)), false)
     assert(window.LogicalSize == V2.new(490, 540), "dispatcher-to-resize callback did not apply pointer delta")
-    service.InputEnded:Fire(mouse(Enum.UserInputType.MouseButton1, V3.new(250, 240, 0)), false)
+    service.InputEnded:Fire(Mock.input(Enum.UserInputType.MouseButton1, V3.new(250, 240, 0)), false)
     assert(not window.Resizing)
     library:Destroy()
 end)
@@ -127,8 +138,8 @@ end)
 test("dispatcher movement drives actual window drag consumer", function()
     local library = makeLibrary()
     local window = makeWindow(library)
-    window:BeginDrag(mouse(Enum.UserInputType.MouseButton1, V3.new(60, 60, 0)))
-    service.InputChanged:Fire(mouse(Enum.UserInputType.MouseMovement, V3.new(90, 80, 0)), false)
+    window:BeginDrag(Mock.input(Enum.UserInputType.MouseButton1, V3.new(60, 60, 0)))
+    service.InputChanged:Fire(Mock.input(Enum.UserInputType.MouseMovement, V3.new(90, 80, 0)), false)
     library.Runtime:Step(1 / 30)
     assert(window.Root.Position.X.Offset > 65 and window.Root.Position.Y.Offset > 55, "drag consumer did not follow dispatched coordinates")
     library:Destroy()
@@ -141,8 +152,8 @@ test("slider uses moved coordinates beyond the initial press", function()
     local hit = slider.Root:FindFirstChild("SliderHitbox", true)
     local bar = hit.Parent
     local origin, size = bar.AbsolutePosition, bar.AbsoluteSize
-    hit.InputBegan:Fire(mouse(Enum.UserInputType.MouseButton1, V3.new(origin.X + size.X * 0.2, origin.Y, 0)))
-    service.InputChanged:Fire(mouse(Enum.UserInputType.MouseMovement, V3.new(origin.X + size.X * 0.8, origin.Y, 0)), false)
+    hit.InputBegan:Fire(Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + size.X * 0.2, origin.Y, 0)))
+    service.InputChanged:Fire(Mock.input(Enum.UserInputType.MouseMovement, V3.new(origin.X + size.X * 0.8, origin.Y, 0)), false)
     assert(slider:Get() == 80, "slider remained at the press value")
     library:Destroy()
 end)
@@ -158,8 +169,8 @@ test("radial color picker drag consumes dispatched coordinate values", function(
     for _, child in ipairs(wheel:GetChildren()) do if child:IsA("TextButton") then hit = child end end
     assert(hit, "radial picker has no pointer hit target")
     local origin, size = wheel.AbsolutePosition, wheel.AbsoluteSize
-    hit.InputBegan:Fire(mouse(Enum.UserInputType.MouseButton1, V3.new(origin.X + size.X * 0.5, origin.Y + size.Y * 0.5, 0)))
-    service.InputChanged:Fire(mouse(Enum.UserInputType.MouseMovement, V3.new(origin.X + size.X * 0.5, origin.Y, 0)), false)
+    hit.InputBegan:Fire(Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + size.X * 0.5, origin.Y + size.Y * 0.5, 0)))
+    service.InputChanged:Fire(Mock.input(Enum.UserInputType.MouseMovement, V3.new(origin.X + size.X * 0.5, origin.Y, 0)), false)
     local value = color:GetColor()
     assert(value.R > 0.45 and value.G < 0.05 and value.B > 0.99, "radial hue-wheel drag did not consume dispatched coordinates")
     library:Destroy()
@@ -172,12 +183,101 @@ test("hold buttons activate on real release but never on cancellation", function
     button:Refresh(400)
     local origin = button.Control.AbsolutePosition
     local point = V3.new(origin.X + 2, origin.Y + 2, 0)
-    button.Control.InputBegan:Fire(mouse(Enum.UserInputType.MouseButton1, point))
-    service.InputEnded:Fire(mouse(Enum.UserInputType.MouseButton1, point), false)
+    button.Control.InputBegan:Fire(Mock.input(Enum.UserInputType.MouseButton1, point))
+    service.InputEnded:Fire(Mock.input(Enum.UserInputType.MouseButton1, point), false)
     assert(calls == 1, "normal hold release did not activate")
-    button.Control.InputBegan:Fire(mouse(Enum.UserInputType.MouseButton1, point))
+    button.Control.InputBegan:Fire(Mock.input(Enum.UserInputType.MouseButton1, point))
     library.Input:CancelDrag(button)
     assert(calls == 1, "cancelled gesture activated a hold action")
+    library:Destroy()
+end)
+
+test("timed pointer holds recheck target eligibility before activation", function()
+    local library, context = makeLibrary()
+    local calls = 0
+    local button = Widgets.Button(context, {Name = "Eligibility", HoldDuration = 0.2, Callback = function() calls += 1 end})
+    button:Refresh(400)
+    local origin = button.Control.AbsolutePosition
+    local input = Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + 2, origin.Y + 2, 0))
+    button.Control.InputBegan:Fire(input)
+    assert(button.Hold ~= nil, "pointer hold did not begin from an eligible target")
+    library.CanInteract = function() return false end
+    library.Runtime:Step(0.2)
+    assert(calls == 0 and button.Hold == nil, "ineligible timed hold still activated")
+    library:Destroy()
+end)
+
+test("timed pointer holds recheck target eligibility on release", function()
+    local library, context = makeLibrary()
+    local calls = 0
+    local button = Widgets.Button(context, {Name = "Release eligibility", HoldDuration = 0, Callback = function() calls += 1 end})
+    button:Refresh(400)
+    local origin = button.Control.AbsolutePosition
+    local input = Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + 2, origin.Y + 2, 0))
+    button.Control.InputBegan:Fire(input)
+    assert(button.Hold ~= nil, "zero-duration pointer hold did not begin")
+    library.CanInteract = function() return false end
+    service.InputEnded:Fire(input, false)
+    assert(calls == 0 and button.Hold == nil, "ineligible zero-duration release still activated")
+    library:Destroy()
+end)
+
+test("replaced timed hold drags cannot cancel their successor", function()
+    local library, context = makeLibrary()
+    local calls = 0
+    local button = Widgets.Button(context, {Name = "Replacement", HoldDuration = 0.2, Callback = function() calls += 1 end})
+    button:Refresh(400)
+    local origin = button.Control.AbsolutePosition
+    local function press()
+        return (Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + 2, origin.Y + 2, 0)))
+    end
+    button.Control.InputBegan:Fire(press())
+    local first = button.Hold
+    assert(first ~= nil, "initial hold did not start")
+    button.Control.InputBegan:Fire(press())
+    assert(button.Hold ~= nil and button.Hold ~= first, "old drag callback cancelled the replacement hold")
+    library.Runtime:Step(0.2)
+    assert(calls == 1, "replacement hold did not complete exactly once")
+    library.Input:CancelDrag(button)
+    library:Destroy()
+end)
+
+test("stale timed hold moves cannot cancel a replacement hold", function()
+    local library, context = makeLibrary()
+    local button = Widgets.Button(context, {Name = "Move replacement", HoldDuration = 0.2})
+    button:Refresh(400)
+    local origin = button.Control.AbsolutePosition
+    local firstInput = Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + 2, origin.Y + 2, 0))
+    local replacementInput = Mock.input(Enum.UserInputType.MouseButton1, V3.new(origin.X + 3, origin.Y + 3, 0))
+    button.Control.InputBegan:Fire(firstInput)
+    local first = button.Hold
+    local replaced = false
+    library.CanInteract = function()
+        if not replaced then
+            replaced = true
+            button:_BeginHold(replacementInput)
+        end
+        return false
+    end
+    service.InputChanged:Fire(Mock.input(Enum.UserInputType.MouseMovement, V3.new(origin.X + 4, origin.Y + 4, 0)), false)
+    assert(replaced and button.Hold ~= nil and button.Hold ~= first, "stale move callback cancelled the replacement hold")
+    library.Input:CancelDrag(button)
+    library:Destroy()
+end)
+
+test("timed pointer holds recheck current bounds after reflow", function()
+    local library, context = makeLibrary()
+    local calls = 0
+    local button = Widgets.Button(context, {Name = "Reflow eligibility", HoldDuration = 0.2, Callback = function() calls += 1 end})
+    button:Refresh(400)
+    local origin = button.Control.AbsolutePosition
+    local point = V3.new(origin.X + 2, origin.Y + 2, 0)
+    button.Control.InputBegan:Fire(Mock.input(Enum.UserInputType.MouseButton1, point))
+    assert(button.Hold ~= nil, "pointer hold did not begin before reflow")
+    button:Refresh(160)
+    assert(not Util.Contains(button.Control, point), "fixture reflow did not move the control away from the held pointer")
+    library.Runtime:Step(0.2)
+    assert(calls == 0 and button.Hold == nil, "timed hold activated after reflow moved its control away from the pointer")
     library:Destroy()
 end)
 

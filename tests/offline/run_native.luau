@@ -9,6 +9,28 @@ local environment, warnings = Mock.environment()
 local original = environment.game.GetService
 local shared, files, clipboard = {}, {}, ""
 local parent = Mock.instance("Folder")
+local guiServiceSignal = Mock.signal()
+local selectedObject = nil
+local readOnlyGuiService = setmetatable({}, {
+    __index = function(_, property)
+        if property == "ReducedMotionEnabled" then return false end
+        if property == "GetPropertyChangedSignal" then
+            return function(_, changed)
+                assert(changed == "ReducedMotionEnabled")
+                return guiServiceSignal
+            end
+        end
+        if property == "SelectedObject" then return selectedObject end
+        return nil
+    end,
+    __newindex = function(_, property, value)
+        if property == "SelectedObject" then
+            selectedObject = value
+            return
+        end
+        error("GuiService fixture is read-only")
+    end,
+})
 environment.getgenv = function() return shared end
 environment.gethui = function() return parent end
 environment.makefolder = function() end
@@ -22,6 +44,7 @@ environment.getclipboard = function() return clipboard end
 function environment.game:GetService(name)
     if name == "TextService" then return {GetTextBoundsAsync = function(_, params) local height, widest = 0, 0; for line in (params.Text .. "\n"):gmatch("(.-)\n") do local width = #line * params.Size * 0.5; local available = math.max(1, params.Width); height += math.max(1, math.ceil(width / available)) * params.Size * 1.3; widest = math.max(widest, math.min(available, width)) end; return Roblox.Vector2.new(widest, height) end} end
     if name == "HttpService" then return {JSONEncode = function(_, value) return Serde.encode("json", value) end, JSONDecode = function(_, value) return Serde.decode("json", value) end} end
+    if name == "GuiService" then return readOnlyGuiService end
     return original(self, name)
 end
 local modules = {}
@@ -32,7 +55,7 @@ end
 environment.require = loadModule
 local passed, failed = 0, 0
 local context = {modules = modules, prepare = function(ui) ui.Layer.Size = Roblox.UDim2.fromOffset(1000, 900) end}
-environment.TweenInfo = {new = function(...) return {...} end}
+environment.TweenInfo = {new = function(time) return {Time = time} end}
 function context.prepareAnimation(animation)
     animation._services.TweenService = {Create = function()
         local tween = {Completed = Mock.signal()}

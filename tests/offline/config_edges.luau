@@ -188,6 +188,74 @@ test("save snapshots one state and rejects overlapping writes to the same profil
     assert(saved and loaded.Revision == "new")
 end)
 
+test("save validates values and metadata before snapshotting deep tables", function()
+    local files = {}
+    local writes = 0
+    local previousPairs = environment.pairs
+    local inheritedPairs = pairs
+    local sentinel = nil
+    local reachedSentinel = false
+    environment.pairs = function(value)
+        if value == sentinel then
+            reachedSentinel = true
+            error("deep table was reached before validation")
+        end
+        return inheritedPairs(value)
+    end
+    local completed, detail = xpcall(function()
+        local isolatedConfig = Luau.load(FS.readFile("src/Config.luau"), {environment = environment})()
+        local config = isolatedConfig.new({
+            Folder = "ConfigEdges",
+            Namespace = "native",
+            Profile = "default",
+            Adapter = {
+                Functions = {
+                    makefolder = function() end,
+                    readfile = function(path)
+                        local value = files[path]
+                        assert(value ~= nil, "fixture file not found")
+                        return value
+                    end,
+                    writefile = function(path, value)
+                        writes += 1
+                        files[path] = value
+                    end,
+                    isfile = function(path)
+                        return files[path] ~= nil
+                    end,
+                },
+            },
+        })
+        local function deepTable()
+            local root = {}
+            local current = root
+            for _ = 1, 33 do
+                local nextValue = {}
+                current.Next = nextValue
+                current = nextValue
+            end
+            return root, current
+        end
+        local function assertValidatedBeforeSnapshot(values, metadata, deepSentinel)
+            config.Metadata = metadata
+            sentinel = deepSentinel
+            reachedSentinel = false
+            local saved, saveDetail = config:Save(values, "depth")
+            assert(saved == false and saveDetail == "config is too deep")
+            assert(config.LastError == "config is too deep")
+            assert(reachedSentinel == false, "validation traversed beyond its depth boundary")
+            sentinel = nil
+        end
+        local deepValues, valuesSentinel = deepTable()
+        assertValidatedBeforeSnapshot(deepValues, {}, valuesSentinel)
+        local deepMetadata, metadataSentinel = deepTable()
+        assertValidatedBeforeSnapshot({}, deepMetadata, metadataSentinel)
+        assert(writes == 0, "invalid input reached the file transport")
+    end, debug.traceback)
+    environment.pairs = previousPairs
+    assert(completed, detail)
+end)
+
 local nativeContract = Luau.load(FS.readFile("tests/config_edges_contract.luau"), {environment = environment})()
 nativeContract(nil, {modules = {Config = Config}, test = test})
 

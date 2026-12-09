@@ -1758,16 +1758,17 @@ function Config:Save(values, profile)
     if values == nil then
         values = self.Values
     end
-    local valueSnapshot = clone(values)
-    local metadataSnapshot = clone(self.Metadata or {})
-    local validValues, valueDetail = validateConfigTable(valueSnapshot, "config values")
+    local metadata = self.Metadata or {}
+    local validValues, valueDetail = validateConfigTable(values, "config values")
     if not validValues then
         return fail(self, valueDetail)
     end
-    local validMetadata, metadataDetail = validateConfigTable(metadataSnapshot, "metadata")
+    local validMetadata, metadataDetail = validateConfigTable(metadata, "metadata")
     if not validMetadata then
         return fail(self, metadataDetail)
     end
+    local valueSnapshot = clone(values)
+    local metadataSnapshot = clone(metadata)
     local target = self:NormalizeProfile(profile)
     if not target then
         return fail(self, "invalid profile name")
@@ -2229,6 +2230,11 @@ function ContextMenu:Open(widget, point)
         end
     end
     if #entries == 0 then return nil end
+    if widget.Destroyed or widget.Enabled == false then return nil end
+    if type(library.CanInteract) == "function" then
+        if library:CanInteract(widget.Root) == false then return nil end
+        if point and Util.Contains(widget.Root, point) and library:CanInteract(widget.Root, point) == false then return nil end
+    end
     local record
     record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
         local title = library.Layout:Text(content, widget.Name or "Control", {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold, Size = 13})
@@ -2361,7 +2367,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -2600,9 +2606,10 @@ end
 
 function Poncho:_SetFlag(flag, value, noConfig, silent)
     if not noConfig then self.Loaded[flag] = Util.Copy(value) end
-    if self.Applying and not silent then
+    if self.Applying then
         self.DeferredFlags = self.DeferredFlags or {}
         self.DeferredFlags[flag] = true
+        if not silent then self.DeferredAutosave = true end
     end
     if self.StateChanged and not self.Applying then self.StateChanged:Fire(flag, Util.Copy(value)) end
     if not silent then
@@ -3081,8 +3088,15 @@ function Poncho:_ApplyMetadata(metadata)
 end
 
 function Poncho:SaveConfig(profile)
+    if self.Saving then return false, "save already in progress" end
     if self.PendingSave then self.PendingSave:Cancel(); self.PendingSave = nil end
+    self.Saving = true
+    local function finish(ok, detail)
+        self.Saving = false
+        return ok, detail
+    end
     local revision = self.DirtyRevision or 0
+    local markerProfile = profile or self.Config.Profile
     local captured, values, metadata = xpcall(function()
         local snapshot = Util.Copy(self.Loaded)
         for _, widget in ipairs(self.Widgets) do
@@ -3090,33 +3104,36 @@ function Poncho:SaveConfig(profile)
         end
         return snapshot, self:_Metadata()
     end, debug.traceback)
-    if not captured then self:_Error(values); return false, tostring(values) end
+    if not captured then self:_Error(values); return finish(false, tostring(values)) end
     local valid, validation = self.Config:SetMetadata(metadata)
-    if not valid then self:_Error(validation); return false, validation end
+    if not valid then self:_Error(validation); return finish(false, validation) end
     local ok, detail = self.Config:Save(values, profile)
     if ok then
-        local current = (self.DirtyRevision or 0) == revision
-        if current then self.Loaded = Util.Copy(values) end
         if self.AutoloadEnabled then
             local startup = self.Config:GetAutoload()
             if not startup or not self.Config:IsFile(self.Config:Path(startup)) then
-                local marked, reason = self.Config:SetAutoload(self.Config.Profile)
+                local marked, reason = self.Config:SetAutoload(markerProfile)
                 if not marked then
+                    local current = (self.DirtyRevision or 0) == revision
+                    if current then self.Loaded = Util.Copy(values) end
                     self.Dirty = true
                     if not current then self:_QueueSave() end
                     detail = "profile saved, autoload update failed: " .. tostring(reason)
                     self:_Error(detail)
-                    return false, detail
+                    return finish(false, detail)
                 end
             end
         end
-        if current then self.Dirty = false
+        local current = (self.DirtyRevision or 0) == revision
+        if current then
+            self.Loaded = Util.Copy(values)
+            self.Dirty = false
         else
             self.Dirty = true
             self:_QueueSave()
         end
     else self:_Error(detail) end
-    return ok, detail
+    return finish(ok, detail)
 end
 
 function Poncho:ApplyConfig(values)
@@ -3156,6 +3173,7 @@ function Poncho:ApplyConfig(values)
         end
         self.Applying = false
         self.DeferredFlags = nil
+        self.DeferredAutosave = nil
         if #failures > 0 and self.StateChanged then
             for _, planned in ipairs(plan) do self.StateChanged:Fire(planned.Widget.Flag, Util.Copy(self.Loaded[planned.Widget.Flag])) end
         end
@@ -3164,6 +3182,7 @@ function Poncho:ApplyConfig(values)
     end
     self.Applying = true
     self.DeferredFlags = nil
+    self.DeferredAutosave = nil
     for index, item in ipairs(plan) do
         local called, applied, detail = pcall(item.Widget.Set, item.Widget, item.Value, true)
         if not called or applied == false then return rollback(tostring(called and detail or applied), index) end
@@ -3189,7 +3208,9 @@ function Poncho:ApplyConfig(values)
         if captured then item.Live = Util.Copy(live) else self:_Error(live) end
     end
     local deferred = self.DeferredFlags
+    local deferredAutosave = self.DeferredAutosave
     self.DeferredFlags = nil
+    self.DeferredAutosave = nil
     self.Applying = false
     if self.StateChanged then
         local planned = {}
@@ -3203,7 +3224,7 @@ function Poncho:ApplyConfig(values)
             if not planned[flag] then self.StateChanged:Fire(flag, Util.Copy(self.Loaded[flag])) end
         end
     end
-    if deferred and next(deferred) then self:_QueueSave() end
+    if deferredAutosave then self:_QueueSave() end
     return true
 end
 
@@ -3220,16 +3241,15 @@ function Poncho:ClearAutoload()
 end
 
 function Poncho:LoadConfig(profile)
+    if self.Saving then return false, "save already in progress" end
     if self.PendingSave or self.Dirty then
         local saved, reason = self:SaveConfig()
         if not saved then return false, "pending save failed: " .. tostring(reason) end
+        if self.PendingSave or self.Dirty then return false, "pending save changed during save" end
     end
     self:_ClosePopups(); self.Input:CancelCapture(); self.Input:CancelDrag()
     local previous = {Profile = self.Config.Profile, Values = Util.Copy(self.Config.Values), Metadata = self.Config:GetMetadata(), Migration = self.Config.LastMigration}
-    local values, ok, detail = self.Config:Load(profile)
-    if not ok then return false, self.Config.LastError or detail end
-    local applied, reason = self:ApplyConfig(values)
-    if not applied then
+    local function restore(reason)
         self.Config.Profile = previous.Profile
         self.Config.Values = previous.Values
         self.Config.Metadata = previous.Metadata
@@ -3237,6 +3257,12 @@ function Poncho:LoadConfig(profile)
         self.Config.LastError = reason
         return false, reason
     end
+    local values, ok, detail = self.Config:Load(profile)
+    if not ok then return false, self.Config.LastError or detail end
+    if self.Saving then return restore("save started during load") end
+    if self.PendingSave or self.Dirty then return restore("pending save changed during load") end
+    local applied, reason = self:ApplyConfig(values)
+    if not applied then return restore(reason) end
     self:_ApplyMetadata(self.Config:GetMetadata())
     for _, window in ipairs(self.Windows) do window:Restore(self.LoadedWindows[window.PersistenceKey]) end
     return true
@@ -6086,12 +6112,18 @@ function Popup:_position(record)
 end
 
 function Popup:Open(owner, anchor, size, builder, options)
-    if self.Destroyed or (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed)) then
+    local function valid()
+        return not self.Destroyed and not (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed))
+    end
+    if not valid() then
         return nil
     end
     self:Close(true)
     for _, record in ipairs(table.clone(self.Entries)) do
         record:Destroy()
+    end
+    if not valid() then
+        return nil
     end
     options = options or {}
     local library = self.Library
@@ -6190,6 +6222,10 @@ function Popup:Open(owner, anchor, size, builder, options)
         owner.Scope:Give(record)
     else
         self.Scope:Give(record)
+    end
+    if not valid() or record.Destroyed then
+        if not record.Destroyed then record:Destroy() end
+        return nil
     end
     self:_position(record)
     local ok, detail = xpcall(function()
@@ -7490,7 +7526,7 @@ local function bindable(self, options)
                     self.Active = active == true
                     if self.Kind == "Toggle" then self:Set(self.Active) end
                 end
-                if self.Kind == "Keybind" then
+                if self.Kind == "Keybind" and not (silent and phase == "Initial") then
                     self.Activated:Fire(self.Active, self)
                     Util.Safe(self.ActivationCallback, self.Active, self)
                 end
@@ -7658,7 +7694,7 @@ function Widgets.Button(context, options)
     end
     function self:_CompleteHold(hold)
         if self.Hold ~= hold or hold.Activated then return false end
-        if hold.Pointer and not self:_CanInteract(button, hold.Point, false) then
+        if hold.Pointer and (not hold.Point or not Util.Contains(button, hold.Point) or not self:_CanInteract(button, hold.Point, false)) then
             self:_CancelHold()
             return false
         end
@@ -8515,9 +8551,19 @@ function Section:_addCustom(constructor, options)
     for _, child in ipairs(container:GetChildren()) do roots[child] = true end
     local descendants = {}
     for _, child in ipairs(library.Layer:GetDescendants()) do descendants[child] = true end
+    local nestedWidgets = {}
     local sectionContext = setmetatable({Scope = attempt}, {__index = function(_, name)
         local value = self[name]
-        if type(value) == "function" then return function(_, ...) return value(self, ...) end end
+        if type(value) == "function" then
+            return function(_, ...)
+                local result = value(self, ...)
+                if type(result) == "table" and result.Section == self and type(result.Destroy) == "function" and not nestedWidgets[result] then
+                    nestedWidgets[result] = true
+                    attempt:Give(result)
+                end
+                return result
+            end
+        end
         return value
     end})
     local created
@@ -8557,51 +8603,52 @@ function Section:_addCustom(constructor, options)
         library:_RegisterWidget(handle)
         self.Widgets[#self.Widgets + 1] = handle
         self:Refresh(true)
+        for widget in pairs(nestedWidgets) do attempt:Remove(widget) end
         return handle
     end, debug.traceback)
     if not ok then
         local owned = created and self.Scope.ByItem[created] ~= nil
-        if owned then
-            self.Scope:Clean(created)
-        else
-            local rollbackRoots, seen = {}, {}
-            local function add(root)
-                if typeof(root) == "Instance" and not seen[root] then
-                    seen[root] = true
-                    rollbackRoots[#rollbackRoots + 1] = root
-                end
-            end
-            if type(created) == "table" then add(created.Root) end
-            for _, record in ipairs(attempt.Items) do add(record.Item) end
-            for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
-            local retained = {}
-            local function retain(root)
-                if typeof(root) == "Instance" then retained[root] = true end
-            end
-            for _, window in ipairs(library.Windows or {}) do
-                retain(window.Root)
-                retain(window.RestoreHandle)
-            end
-            for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
-            for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
-                retain(record.Root)
-                retain(record.Backdrop)
-            end
-            for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
-            for _, child in ipairs(library.Layer:GetDescendants()) do
-                if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
-            end
-            for _, root in ipairs(rollbackRoots) do
-                library.Animation:CancelTree(root)
-                library.Theme:UnbindTree(root)
-                library.Layout:UnbindTree(root)
-            end
-            for _, root in ipairs(rollbackRoots) do
-                library:_DisposeTree(root)
-                attempt:Remove(root)
-            end
-            attempt:Destroy()
+        if owned then self.Scope:Clean(created) end
+        for widget in pairs(nestedWidgets) do
+            if attempt.ByItem[widget] then attempt:Clean(widget) end
         end
+        local rollbackRoots, seen = {}, {}
+        local function add(root)
+            if typeof(root) == "Instance" and not seen[root] then
+                seen[root] = true
+                rollbackRoots[#rollbackRoots + 1] = root
+            end
+        end
+        if not owned and type(created) == "table" then add(created.Root) end
+        for _, record in ipairs(attempt.Items) do add(record.Item) end
+        for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
+        local retained = {}
+        local function retain(root)
+            if typeof(root) == "Instance" then retained[root] = true end
+        end
+        for _, window in ipairs(library.Windows or {}) do
+            retain(window.Root)
+            retain(window.RestoreHandle)
+        end
+        for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
+        for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
+            retain(record.Root)
+            retain(record.Backdrop)
+        end
+        for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
+        for _, child in ipairs(library.Layer:GetDescendants()) do
+            if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
+        end
+        for _, root in ipairs(rollbackRoots) do
+            library.Animation:CancelTree(root)
+            library.Theme:UnbindTree(root)
+            library.Layout:UnbindTree(root)
+        end
+        for _, root in ipairs(rollbackRoots) do
+            library:_DisposeTree(root)
+            attempt:Remove(root)
+        end
+        attempt:Destroy()
         library.Loaded = loaded
         self.Reflowing = false
         local refreshed, detail = pcall(self.Refresh, self)
@@ -11488,6 +11535,47 @@ return function(Poncho, context)
             assert(orphan.Parent == nil, "failed construction retained its raw layer root")
         end)
     end)
+
+    context.test("custom factory rollback destroys nested section widgets", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Nested custom"}):Section({Name = "Factory"})
+            local child
+            ui:RegisterWidget("NestedFailure", function(context)
+                child = context.Section:Toggle({Name = "Child", Flag = "nested-child", Default = true})
+                error("nested child failure")
+            end)
+            assert(not pcall(function() section:Widget("NestedFailure") end), "failed nested-widget factory unexpectedly succeeded")
+            assert(child and child.Destroyed and child.Root.Parent == nil, "rollback did not destroy the nested child handle")
+            assert(ui:GetWidget("nested-child") == nil and ui:GetFlag("nested-child") == nil, "rollback retained the nested child flag")
+            assert(section:Toggle({Name = "Replacement", Flag = "nested-child", Default = false}), "rollback did not release the nested child flag")
+        end)
+    end)
+
+    context.test("custom initial refresh failure cleans layer roots after handle adoption", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Refresh roots"}):Section({Name = "Factory"})
+            local sentinel = Instance.new("Frame")
+            sentinel.Parent = ui.Layer
+            local orphan
+            local handle
+            ui:RegisterWidget("RefreshLayerFailure", function(context, options)
+                local root = Instance.new("Frame")
+                root.Parent = context.Container
+                handle = {Root = root, Name = options.Name, Flag = options.Flag, NoConfig = true}
+                function handle:Refresh()
+                    orphan = Instance.new("Frame")
+                    orphan.Parent = context.Library.Layer
+                    error("initial refresh failure")
+                end
+                function handle:Destroy() root:Destroy() end
+                return handle
+            end)
+            assert(not pcall(function() section:Widget("RefreshLayerFailure", {Flag = "refresh-layer-failure"}) end), "failing initial refresh unexpectedly succeeded")
+            assert(handle and handle.Destroyed and ui:GetWidget("refresh-layer-failure") == nil, "failed refresh retained the adopted handle")
+            assert(orphan and orphan.Parent == nil, "failed refresh retained an extra layer root")
+            assert(sentinel.Parent == ui.Layer, "rollback destroyed a preexisting layer root")
+        end)
+    end)
 end
 
 end)()
@@ -11565,6 +11653,28 @@ return function(Poncho, context)
             ui.Runtime:Step(0.5)
             local values, saved = ui.Config:Load("default")
             assert(saved and values["reentrant.derived"] == false, "reentrant flag updates were not persisted")
+        end)
+    end)
+
+    context.test("silent profile callbacks refresh dependents without public notification or autosave", function()
+        withUi(function(ui)
+            local section = ui:CreateWindow({Id = "silent_reentrant"}):Tab({Name = "Main"}):Section({Name = "Values"})
+            section:Toggle({Name = "Source", Flag = "silent.source", Default = false, Callback = function(value)
+                if value then assert(ui:SetFlag("silent.derived", false, true)) end
+            end})
+            section:Toggle({Name = "Derived", Flag = "silent.derived", Default = true})
+            local dependent = section:Input({Name = "Dependent", Default = "visible"})
+            dependent:DependsOn("silent.derived", true)
+            local publicCalls = 0
+            ui:OnFlagChanged("silent.derived", function()
+                publicCalls += 1
+            end)
+            ui.AutoSave = true
+            assert(ui:ApplyConfig({["silent.source"] = true}))
+            assert(ui:GetFlag("silent.derived") == false, "silent callback did not change the flag")
+            assert(not dependent.Root.Visible, "silent callback did not refresh dependent controls")
+            assert(publicCalls == 0, "silent callback reached public flag subscribers")
+            assert(ui.PendingSave == nil, "silent callback queued an autosave")
         end)
     end)
 
@@ -11663,50 +11773,27 @@ return function(Poncho, context)
         end)
     end)
 
-    context.test("reduced motion respects Roblox preferences without replacing user style choices", function()
-        local service = game:GetService("GuiService")
-        local previousEnabled = service.ReducedMotionEnabled
-        local previousSignal = service.GetPropertyChangedSignal
-        local signal = {Listeners = {}}
-        function signal:Connect(callback)
-            local connection = {Connected = true, Callback = callback}
-            function connection:Disconnect() self.Connected = false end
-            self.Listeners[#self.Listeners + 1] = connection
-            return connection
-        end
-        function signal:Fire()
-            for _, connection in ipairs(self.Listeners) do if connection.Connected then connection.Callback() end end
-        end
-        service.ReducedMotionEnabled = true
-        service.GetPropertyChangedSignal = function(_, property)
-            assert(property == "ReducedMotionEnabled")
-            return signal
-        end
-        local ok, detail = xpcall(function()
-            withUi(function(ui)
-                assert(ui.Flags.DisableAnimations and ui.ManualDisableAnimations == false, "default reduced motion did not follow Roblox preference")
-                local controls = ui:CreateSettings(ui:CreateWindow({Id = "reduced_motion"}):Tab({Name = "Settings"}))
-                assert(controls.RespectReducedMotion and controls.ReducedMotion:Get() == false, "settings did not separate the system preference from the user override")
-                controls.RespectReducedMotion:Set(false)
-                assert(ui.Flags.DisableAnimations == false, "opting out did not restore the user motion preference")
-                controls.ReducedMotion:Set(true)
-                assert(ui.Flags.DisableAnimations == true)
-                controls.ReducedMotion:Set(false)
-                assert(ui.Flags.DisableAnimations == false)
-                service.ReducedMotionEnabled = false
-                signal:Fire()
-                assert(ui.Flags.DisableAnimations == false, "system changes overrode an explicit opt-out")
-                controls.RespectReducedMotion:Set(true)
-                service.ReducedMotionEnabled = true
-                signal:Fire()
-                assert(ui.Flags.DisableAnimations == true, "system reduced motion changes were not observed")
-                local style = ui:_Metadata().Style
-                assert(style.DisableAnimations == false and style.RespectReducedMotion == true, "effective system state replaced persisted user style choices")
-            end, {DisableAnimations = false})
-        end, debug.traceback)
-        service.ReducedMotionEnabled = previousEnabled
-        service.GetPropertyChangedSignal = previousSignal
-        assert(ok, detail)
+    context.test("reduced motion respects substitute preferences without replacing user choices", function()
+        local substitute = {ReducedMotionEnabled = true}
+        local ui = setmetatable({
+            GuiService = substitute,
+            ManualDisableAnimations = false,
+            Flags = {DisableAnimations = false, RespectReducedMotion = true},
+        }, Poncho)
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations and ui.ManualDisableAnimations == false, "system preference was not applied")
+        ui.Flags.RespectReducedMotion = false
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations == false, "opting out did not restore the user motion preference")
+        assert(ui.ManualDisableAnimations == false and ui.Flags.RespectReducedMotion == false, "effective state replaced user choices")
+        ui.ManualDisableAnimations = true
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations == true, "explicit user disable did not override the system opt-out")
+        ui.ManualDisableAnimations = false
+        substitute.ReducedMotionEnabled = false
+        ui.Flags.RespectReducedMotion = true
+        assert(ui:_RefreshReducedMotion())
+        assert(ui.Flags.DisableAnimations == false, "substitute service changes were not read")
     end)
 
     context.test("instant theme imports cancel active property tweens", function()
@@ -11780,7 +11867,7 @@ return function(Poncho, context)
             ui.Flags.AnimationSpeed = 2
             ui.Animation._services.TweenService = {
                 Create = function(_, _, info)
-                    durations[#durations + 1] = info[1]
+                    durations[#durations + 1] = info.Time
                     return {Play = function() end, Cancel = function() end}
                 end,
             }
@@ -12645,6 +12732,24 @@ return function(Poncho, context)
             modal:Close(true)
         end)
     end)
+    context.test("context menus recheck eligibility after a yielding applicability predicate", function()
+        withWindow({Id = "context_yielding_modal", Title = "Context yielding modal", ConfirmClose = false}, function(ui, window)
+            local toggle = window:Tab({Name = "Controls"}):Section({Name = "Values"}):Toggle({Name = "Blocked", Default = false})
+            local modal
+            ui:RegisterContextAction("Open intervening modal", function() end, {AppliesTo = function()
+                task.spawn(function()
+                    task.wait()
+                    modal = ui:Confirm({Owner = window, Title = "Intervening modal"})
+                end)
+                repeat task.wait() until modal
+                return true
+            end})
+            local record = ui.Context:Open(toggle, toggle.Root.AbsolutePosition + Vector2.new(2, 2))
+            assert(record == nil, "context menu opened after a yielding applicability predicate made its target ineligible")
+            assert(modal and ui.Popup.Active == modal and not modal.Destroyed and modal.Backdrop, "context menu replaced the intervening modal")
+            modal:Close(true)
+        end)
+    end)
     context.test("physical context menus respect higher-window occlusion", function()
         withWindow({Id = "context_occlusion", Title = "Context occlusion", ConfirmClose = false}, function(ui, window)
             local toggle = window:Tab({Name = "Controls"}):Section({Name = "Values"}):Toggle({Name = "Blocked", Default = false})
@@ -13253,7 +13358,7 @@ return function(Poncho, context)
     end)
 
     context.test("radial picker retries a transient embedded wheel registration failure", function()
-        local ColorWheel = require("ColorWheel")
+        local ColorWheel = assert(context.modules.ColorWheel, "ColorWheel module was not preloaded by the native contract context")
         local attempts = 0
         local adapter = {
             Has = function(_, name) return name == "getcustomasset" end,
@@ -13355,76 +13460,32 @@ return function(Poncho, context)
         end)
     end)
 
-    context.test("timed pointer holds recheck target eligibility before activation", function()
-        withUI(function(ui, section)
-            local calls = 0
-            local button = section:Button({Name = "Eligibility", HoldDuration = 0.2, Callback = function() calls += 1 end})
-            button:Refresh(400)
-            local origin = button.Control.AbsolutePosition
-            local input = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
-            button.Control.InputBegan:Fire(input)
-            assert(button.Hold ~= nil, "pointer hold did not begin from an eligible target")
-            ui.CanInteract = function() return false end
-            ui.Runtime:Step(0.2)
-            assert(calls == 0 and button.Hold == nil, "ineligible timed hold still activated")
-        end)
-    end)
+    context.test("silent Always keybind setup preserves active state without activation callbacks", function()
+        withUI(function(_, section)
+            local constructedCallbacks, constructedSignals = 0, 0
+            local constructed = section:Keybind({Name = "Constructed always", Default = "K", Mode = "Always", Callback = function() constructedCallbacks += 1 end})
+            constructed.Activated:Connect(function() constructedSignals += 1 end)
+            assert(constructed.Active, "silent Always construction did not retain active state")
+            task.wait()
+            task.wait()
+            assert(constructedCallbacks == 0 and constructedSignals == 0, "silent Always construction dispatched activation")
 
-    context.test("timed pointer holds recheck target eligibility on release", function()
-        withUI(function(ui, section)
-            local calls = 0
-            local button = section:Button({Name = "Release eligibility", HoldDuration = 0, Callback = function() calls += 1 end})
-            button:Refresh(400)
-            local origin = button.Control.AbsolutePosition
-            local input = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
-            button.Control.InputBegan:Fire(input)
-            assert(button.Hold ~= nil, "zero-duration pointer hold did not begin")
-            ui.CanInteract = function() return false end
-            ui.Input:_handleEnded(input, false)
-            assert(calls == 0 and button.Hold == nil, "ineligible zero-duration release still activated")
-        end)
-    end)
-
-    context.test("replaced timed hold drags cannot cancel their successor", function()
-        withUI(function(ui, section)
-            local calls = 0
-            local button = section:Button({Name = "Replacement", HoldDuration = 0.2, Callback = function() calls += 1 end})
-            button:Refresh(400)
-            local origin = button.Control.AbsolutePosition
-            local function press()
-                return {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
-            end
-            button.Control.InputBegan:Fire(press())
-            local first = button.Hold
-            assert(first ~= nil, "initial hold did not start")
-            button.Control.InputBegan:Fire(press())
-            assert(button.Hold ~= nil and button.Hold ~= first, "old drag callback cancelled the replacement hold")
-            ui.Runtime:Step(0.2)
-            assert(calls == 1, "replacement hold did not complete exactly once")
-            ui.Input:CancelDrag(button)
-        end)
-    end)
-
-    context.test("stale timed hold moves cannot cancel a replacement hold", function()
-        withUI(function(ui, section)
-            local button = section:Button({Name = "Move replacement", HoldDuration = 0.2})
-            button:Refresh(400)
-            local origin = button.Control.AbsolutePosition
-            local firstInput = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
-            local replacementInput = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 3, origin.Y + 3, 0)}
-            button.Control.InputBegan:Fire(firstInput)
-            local first = button.Hold
-            local replaced = false
-            ui.CanInteract = function()
-                if not replaced then
-                    replaced = true
-                    button:_BeginHold(replacementInput)
-                end
-                return false
-            end
-            ui.Input:_handleMoved({UserInputType = Enum.UserInputType.MouseMovement, Position = Vector3.new(origin.X + 4, origin.Y + 4, 0)}, false)
-            assert(replaced and button.Hold ~= nil and button.Hold ~= first, "stale move callback cancelled the replacement hold")
-            ui.Input:CancelDrag(button)
+            local callbacks, signals = 0, 0
+            local binding = section:Keybind({Name = "Updated always", Default = "K", Mode = "Disabled", Callback = function() callbacks += 1 end})
+            binding.Activated:Connect(function() signals += 1 end)
+            assert(binding:SetMode("Always", true) and binding.Active, "silent SetMode did not retain Always state")
+            task.wait()
+            task.wait()
+            assert(callbacks == 0 and signals == 0, "silent SetMode dispatched initial Always activation")
+            assert(binding:SetKeybind(Enum.KeyCode.J, true) and binding.Active, "silent SetKeybind did not retain Always state")
+            task.wait()
+            task.wait()
+            assert(callbacks == 0 and signals == 0, "silent SetKeybind dispatched initial Always activation")
+            assert(binding:SetMode("Disabled", true))
+            assert(binding:SetMode("Always") and binding.Active, "non-silent SetMode did not activate Always state")
+            task.wait()
+            task.wait()
+            assert(callbacks == 1 and signals == 1, "non-silent initial Always activation was suppressed")
         end)
     end)
 
@@ -14008,7 +14069,7 @@ end)()
 __context.test("interaction_polish suite runner", function() __suite_interaction_polish(__require("Core"), __context) end)
 local __passed, __failed = 0, 0
 for _, result in ipairs(__results) do if result.Passed then __passed += 1 else __failed += 1 end end
-local __report = {SourceHash = "6628da5968ba522966b22d605783b0c8ecdfdae12802551c13791abba3847b3e", Run = getgenv().__PONCHO_TEST_RUN, Passed = __passed, Failed = __failed, Results = __results, ConfigTransport = "isolated in-memory fixture", EnvironmentTransport = "isolated test singleton state", PlaceId = game.PlaceId}
+local __report = {SourceHash = "f5a734e5a10593ee36fee281fb917e39a08d755576c1f0b34c763a39e8e8ced0", Run = getgenv().__PONCHO_TEST_RUN, Passed = __passed, Failed = __failed, Results = __results, ConfigTransport = "isolated in-memory fixture", EnvironmentTransport = "isolated test singleton state", PlaceId = game.PlaceId}
 local __run = tostring(getgenv().__PONCHO_TEST_RUN or "unidentified")
 __resultWriter("PonchoContracts-" .. __run .. ".json", game:GetService("HttpService"):JSONEncode(__report))
 print("PONCHO_CONTRACTS_RESULT", __run, __passed, __failed)

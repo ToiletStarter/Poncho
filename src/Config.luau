@@ -479,16 +479,17 @@ function Config:Save(values, profile)
     if values == nil then
         values = self.Values
     end
-    local valueSnapshot = clone(values)
-    local metadataSnapshot = clone(self.Metadata or {})
-    local validValues, valueDetail = validateConfigTable(valueSnapshot, "config values")
+    local metadata = self.Metadata or {}
+    local validValues, valueDetail = validateConfigTable(values, "config values")
     if not validValues then
         return fail(self, valueDetail)
     end
-    local validMetadata, metadataDetail = validateConfigTable(metadataSnapshot, "metadata")
+    local validMetadata, metadataDetail = validateConfigTable(metadata, "metadata")
     if not validMetadata then
         return fail(self, metadataDetail)
     end
+    local valueSnapshot = clone(values)
+    local metadataSnapshot = clone(metadata)
     local target = self:NormalizeProfile(profile)
     if not target then
         return fail(self, "invalid profile name")

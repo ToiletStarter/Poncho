@@ -315,6 +315,44 @@ test("destroyed owners reject popup construction", function()
     library:Destroy()
 end)
 
+test("replacement reopening revalidates lifecycle after close callbacks", function()
+    local library = makeLibrary()
+    local owner = makeOwner(library)
+    local ownerFirst = library.Popup:Open(owner, nil, V2.new(180, 120), function()
+    end, {
+        OnClosing = function()
+            owner.Scope:Destroy()
+        end,
+    })
+    local ownerBuilderCalls = 0
+    local ownerOpened, ownerReplacement = pcall(function()
+        return library.Popup:Open(owner, nil, V2.new(180, 120), function()
+            ownerBuilderCalls += 1
+        end)
+    end)
+    assert(ownerOpened and ownerReplacement == nil and ownerBuilderCalls == 0, "replacement built after a close callback destroyed its owner")
+    assert(ownerFirst.Destroyed and library.Popup.Active == nil and #library.Popup.Entries == 0, "owner teardown left a replacement popup registered")
+    library:Destroy()
+
+    local managerLibrary = makeLibrary()
+    local managerOwner = makeOwner(managerLibrary)
+    local managerFirst = managerLibrary.Popup:Open(managerOwner, nil, V2.new(180, 120), function()
+    end, {
+        OnClosing = function()
+            managerLibrary.Popup:Destroy()
+        end,
+    })
+    local managerBuilderCalls = 0
+    local managerOpened, managerReplacement = pcall(function()
+        return managerLibrary.Popup:Open(managerOwner, nil, V2.new(180, 120), function()
+            managerBuilderCalls += 1
+        end)
+    end)
+    assert(managerOpened and managerReplacement == nil and managerBuilderCalls == 0, "replacement built after a close callback destroyed its manager")
+    assert(managerFirst.Destroyed and managerLibrary.Popup.Active == nil and #managerLibrary.Popup.Entries == 0, "manager teardown left a replacement popup registered")
+    managerLibrary:Destroy()
+end)
+
 test("fixture signals enforce blocked window interaction gates", function()
     local Core = loadModule("Core")
     local ui = Core.new({Name = "PopupReviewWindow", ConfigNamespace = "popup_review_window", AutoLoad = false, AutoSave = false, Intro = false, DisableAnimations = true, SessionKey = false})

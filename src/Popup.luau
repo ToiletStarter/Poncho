@@ -67,12 +67,18 @@ function Popup:_position(record)
 end
 
 function Popup:Open(owner, anchor, size, builder, options)
-    if self.Destroyed or (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed)) then
+    local function valid()
+        return not self.Destroyed and not (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed))
+    end
+    if not valid() then
         return nil
     end
     self:Close(true)
     for _, record in ipairs(table.clone(self.Entries)) do
         record:Destroy()
+    end
+    if not valid() then
+        return nil
     end
     options = options or {}
     local library = self.Library
@@ -171,6 +177,10 @@ function Popup:Open(owner, anchor, size, builder, options)
         owner.Scope:Give(record)
     else
         self.Scope:Give(record)
+    end
+    if not valid() or record.Destroyed then
+        if not record.Destroyed then record:Destroy() end
+        return nil
     end
     self:_position(record)
     local ok, detail = xpcall(function()

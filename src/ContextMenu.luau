@@ -113,6 +113,11 @@ function ContextMenu:Open(widget, point)
         end
     end
     if #entries == 0 then return nil end
+    if widget.Destroyed or widget.Enabled == false then return nil end
+    if type(library.CanInteract) == "function" then
+        if library:CanInteract(widget.Root) == false then return nil end
+        if point and Util.Contains(widget.Root, point) and library:CanInteract(widget.Root, point) == false then return nil end
+    end
     local record
     record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
         local title = library.Layout:Text(content, widget.Name or "Control", {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold, Size = 13})

@@ -23,7 +23,7 @@ local tokenColors = ui:GetTheme()
 
 Presets: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, Nord, Rose, Crimson, Forest, Amber, Violet. `Classic` selects compact Mono-style geometry. `SetAppearance` updates both a coherent palette and the preset's density/radius/border baseline; `SetTheme` then applies per-role color overrides. The settings panel includes preset selection, accent/window color editing, opacity, density, corners, borders, master scale, motion speed, a Roblox reduced-motion preference opt-out and a separate manual reduced-motion override.
 
-`SetTheme(patch, instant?)` accepts a role-to-Color3-or-hex map. The full patch is validated before any role changes; a rejected role does not partially recolor the library. Unchanged values are skipped. Observers receive one `Theme.Changed` event after a batch: for a single role, `(roleName, color)`; for a multi-role import, `(nil, changedRoleMap)`.
+`ui.Theme:Set(role, color, instant?)` changes one semantic role; when it changes a value, it emits `Theme.Changed(roleName, color)`. `SetTheme(patch, instant?)` calls `Theme:Import` with a role-to-Color3-or-hex map. The full import patch is validated before any role changes, so a rejected role does not partially recolor the library. Unchanged values are skipped. Every changed `SetTheme`/`Theme:Import` emits one `Theme.Changed(nil, changedRoleMap)` event, including a one-role patch.
 
 ## Semantic role inventory
 
@@ -68,7 +68,7 @@ Status roles remain semantic even in grayscale appearance presets; do not use wa
 
 `RespectReducedMotion` follows `GuiService.ReducedMotionEnabled` when the engine exposes it; setting it to false opts out. `DisableAnimations` remains the separate manual override. The effective reduced-motion state is the manual override OR the enabled Roblox preference; ordinary motion speed does not override that state.
 
-Unsupported property names and invalid types are ignored by `SetStyle`; use the documented property names and read values back through `ui.Style`/`ui.Flags`. Window-specific opacity can be set with `window:SetBackgroundTransparency(value)`; the library-wide default is `ui:SetStyle({BackgroundTransparency = value})`.
+`SetStyle` ignores unknown property names, but invalid values have property-specific behavior. `Density`, `ControlBorders`, and `RespectReducedMotion` leave their current setting unchanged unless given an accepted value. Numeric fields coerce numeric strings, use a fallback for invalid/non-finite input, then clamp: `CornerRadius` 10, `BorderIntensity` 0.8, `BackgroundTransparency` 0, `Scale` 1, and `AnimationSpeed` 1. `DisableAnimations` is true only for the literal value `true`; every other value clears the manual override. Thus an invalid `BackgroundTransparency` becomes 0 rather than being ignored. Read resulting values through `ui.Style`/`ui.Flags`. Window-specific opacity can be set with `window:SetBackgroundTransparency(value)`; the library-wide default is `ui:SetStyle({BackgroundTransparency = value})`.
 
 ## Theme-bind custom widgets
 
@@ -80,10 +80,10 @@ scope:Give(tile)
 scope:Give(ui.Theme:Bind(tile, "SurfaceRaised", "BackgroundColor3"))
 ```
 
-`Theme:Bind(instance, role, property, override?)` immediately applies the current token and tracks the instance/property pair. An optional override replaces the token value for that binding. `Theme:Override(instance, property, value, instant?)` changes one tracked override; `Theme:Unbind(instance)` and `UnbindTree(root)` release bindings. Owned widgets should adopt the returned connection and destroy their own roots through their handle/scope.
+`Theme:Bind(instance, role, property, override?)` immediately applies the current token and tracks the instance/property pair. An optional override replaces the token value for that binding. `Theme:Override(instance, property, value, instant?)` changes one tracked override; `Theme:Unbind(instance)` and `UnbindTree(root)` release bindings. When a `Theme:Import` applies changes (or a single-role `Theme:Set` changes a role), it disconnects bindings whose instance is unparented; parenting that instance later does not restore its binding, so bind it again after parenting. Owned widgets should adopt the returned connection and destroy their own roots through their handle/scope.
 
 Do not use `Theme:Bind` on unrelated game UI or mutate the underlying game palette. Poncho only guarantees style updates for bindings it owns.
 
 ## Persisted visual state
 
-Appearance, token colors, supported style values and window geometry are configuration metadata/value state, not executor identity or device settings. `SaveConfig`/`LoadConfig` use the configured profile store; profile import is validated and transactional. A loaded color editor's value must not overwrite a separately saved theme palette with a constructor default—initialize theme metadata first, then let the value callback represent subsequent user edits.
+Appearance, token colors, supported style values and window geometry are configuration metadata/value state, not executor identity or device settings. `SaveConfig`/`LoadConfig` use the configured profile store. `ImportConfig` validates values and attempts to roll back applied widgets if a later one fails, but rollback is not absolute: a widget that rejects restoration returns a reason containing `rollback incomplete`, and live values may need inspection. A loaded color editor's value must not overwrite a separately saved theme palette with a constructor default—initialize theme metadata first, then let the value callback represent subsequent user edits.

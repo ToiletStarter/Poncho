@@ -11,11 +11,11 @@ The public contract was checked against the official Potassium API documentation
 | `identifyexecutor` | Adapter identity/version for `RequirePotassium` and bounded diagnostics | `Unknown` identity if unavailable; capability flags do not imply permission or success |
 | `getgenv` | Resolve session/config namespace and captured executor functions | Explicit injection / available environments; session isolation can use `SessionKey = false` |
 | `gethui` | Parent the owned ScreenGui outside normal game-script GUI discovery | `CoreGui` fallback when no valid parent is returned |
-| `readfile`, `writefile`, `isfile`, `isfolder`, `makefolder`, `listfiles`, `delfile` | Persist validated profile JSON and imported local asset references in the Potassium workspace | Each operation is independently guarded. Writes are read back before success is reported; no filesystem API means persistence actions fail clearly |
-| `getcustomasset` | Register an already-present workspace-local image/audio/wheel file and obtain a Roblox content ID | Missing capability or file is reported; radial picker keeps a procedural fallback |
+| `readfile`, `writefile`, `isfile`, `isfolder`, `makefolder`, `listfiles`, `delfile` | Persist validated profile JSON and workspace-local asset data/references in the Potassium workspace | Each operation is independently guarded. Profile JSON writes are read back before success is reported; the embedded radial color-wheel PNG is written and then registered without a separate read-back. No filesystem API means persistence actions fail clearly |
+| `getcustomasset` | Register a validated workspace-local image/audio/wheel path and obtain a Roblox content ID | `RuntimeAdapter:Asset` validates path safety but does not independently call `isfile`; missing-file detail therefore depends on the executor's `getcustomasset` response. Missing capability or registration failure is returned; the radial picker keeps a procedural fallback |
 | `setclipboard` | Explicit user-invoked copy/export convenience | Optional. Clipboard read is a separate capability and is never assumed from write access |
 | `getclipboard` | Explicit user-invoked paste/import convenience | Optional; text import remains available through the public API |
-| `isrbxactive` | Avoid cursor/audio work when the executor reports Roblox is unfocused | Optional. Absence is not treated as proof the window is focused |
+| `isrbxactive` | Expose the optional `WindowFocus` capability through `RuntimeAdapter:IsActive()` | It does not currently gate cursor or audio. The cursor restores native state on Roblox `WindowFocusReleased`; audio requires a visible interface and loaded content |
 
 Poncho does not use the Drawing API, keypress/mouse simulation, remote firing, metamethod/function hooks, `getgc`, hidden-property access, or game-state mutation. There is no network fetch, media scraping, anti-cheat bypass, or dependency download in the library.
 
@@ -23,14 +23,14 @@ Poncho does not use the Drawing API, keypress/mouse simulation, remote firing, m
 
 - Potassium documents `gethui(): Instance` as returning a container described as hidden from game scripts. The library owns only its created ScreenGui beneath that container; it does not claim absolute invisibility or anti-cheat protection.
 - `readfile(file)` and `writefile(file, contents)` operate on paths rooted in the Potassium workspace folder. Poncho therefore accepts validated workspace-relative asset paths, not arbitrary host filesystem paths.
-- `getcustomasset(filepath)` takes a workspace-relative path and returns an asset ID. It does not download a missing file; the user must place permitted local media in the workspace first.
+- `getcustomasset(filepath)` takes a workspace-relative path and returns an asset ID. It does not download a missing caller-provided file; callers must place permitted local media in the workspace first. The embedded radial color wheel is a separate bundled PNG that Poncho writes before registering it.
 - The official introduction says the API follows the UNC standard with Potassium-specific changes and that documentation can change.
 
 ## Trust and failure handling
 
 Executor globals are privileged capabilities. Poncho captures each available callable once at adapter construction and keeps their usage narrow. Capability detection is not equivalent to a successful operation: filesystem, clipboard, asset registration, or parenting calls can still fail. Errors are returned to the caller/diagnostics; the library does not retry unsafe operations or conceal failures behind a fabricated success state.
 
-Profile names/paths and local asset paths are validated before transport. Config files use a bounded versioned JSON envelope and read-back verification. Local media paths reject absolute paths, traversal, ambiguous Windows names and remote URLs. `getcustomasset` receives only a validated path in the workspace namespace.
+Profile names/paths and local asset paths are validated before transport. Profile JSON uses a bounded versioned envelope and read-back verification; the embedded radial color-wheel PNG does not receive a separate read-back. Local media paths reject absolute paths, traversal, ambiguous Windows names and remote URLs. `getcustomasset` receives only a validated path in the workspace namespace, and `RuntimeAdapter:Asset` delegates missing-file/registration detail to the executor rather than independently checking existence.
 
 The developer diagnostics expose capability booleans and bounded library errors, not tokens, process identity, local IP/MAC/DNS, remote-call history, or arbitrary executor environment contents.
 

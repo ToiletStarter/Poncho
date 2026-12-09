@@ -1,12 +1,12 @@
 # Poncho
 
-Development snapshot: current source passes the pinned local compiler/offline gate. All 66 findings from the initial CodeRabbit review have been reconciled against the working tree; a fresh review for the final commit is still pending. The final-source live contract/file pass is currently blocked because the attached Potassium client returns no DataModel output, and this host runs in Windows Session 0 so Roblox screenshots are unavailable. A separate `c7369a3` preview was executed, but it is not this final source generation. No LICENSE file is currently published. See [development status and acceptance gates](docs/STATUS.md).
+Development snapshot: the post-review local source passes the pinned compiler/offline gate. The initial 66 review comments were reconciled at `a698af3`; a fresh review on that commit requested changes with 25 additional inline comments. Those findings have now been fixed locally with regressions, but the follow-up commit and its remote CI/review status still need verification. Final-source live UI and screenshot acceptance remain blocked: the connected Potassium client returns no DataModel or console output, `potagent shot` finds no Roblox window, and the computer-use backend is unavailable. The earlier `c7369a3` preview is not this source generation. No LICENSE file is published. See [development status and acceptance gates](docs/STATUS.md).
 
 ## 2.1 release-candidate architecture
 
 A Potassium-oriented Luau interface library. Develop the modular files in `src/`; distribute only `dist/Poncho.luau`.
 
-Potassium-oriented Luau UI library with 20 modular source modules and a deterministic one-file distribution. The 66 inline findings from the initial review were reconciled against current local HEAD; the refreshed bundle is covered by the pinned local gate. Push, fresh remote CI/review, current-generation native input/file acceptance and rendered pixel inspection are still separate gates.
+Potassium-oriented Luau UI library with 20 modular source modules and a deterministic one-file distribution. The 66 initial review comments were reconciled at `a698af3`. Its fresh follow-up review requested changes with 25 additional inline comments; those findings are now fixed locally with regressions, and the post-review pinned gate passes. Verify the newest PR head, checks and review status on GitHub before treating the branch as accepted. No merge or release is claimed.
 
 The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. All 14 palettes are listed under [Appearance](docs/API.md#style-and-appearance). RightShift is the default visibility binding and Ctrl+P opens titlebar control search. Physical RightShift acceptance remains a separate final gate; dispatcher-only checks do not certify it.
 

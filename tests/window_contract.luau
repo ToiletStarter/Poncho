@@ -171,4 +171,45 @@ return function(Poncho, context)
             assert(orphan.Parent == nil, "failed construction retained its raw layer root")
         end)
     end)
+
+    context.test("custom factory rollback destroys nested section widgets", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Nested custom"}):Section({Name = "Factory"})
+            local child
+            ui:RegisterWidget("NestedFailure", function(context)
+                child = context.Section:Toggle({Name = "Child", Flag = "nested-child", Default = true})
+                error("nested child failure")
+            end)
+            assert(not pcall(function() section:Widget("NestedFailure") end), "failed nested-widget factory unexpectedly succeeded")
+            assert(child and child.Destroyed and child.Root.Parent == nil, "rollback did not destroy the nested child handle")
+            assert(ui:GetWidget("nested-child") == nil and ui:GetFlag("nested-child") == nil, "rollback retained the nested child flag")
+            assert(section:Toggle({Name = "Replacement", Flag = "nested-child", Default = false}), "rollback did not release the nested child flag")
+        end)
+    end)
+
+    context.test("custom initial refresh failure cleans layer roots after handle adoption", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Refresh roots"}):Section({Name = "Factory"})
+            local sentinel = Instance.new("Frame")
+            sentinel.Parent = ui.Layer
+            local orphan
+            local handle
+            ui:RegisterWidget("RefreshLayerFailure", function(context, options)
+                local root = Instance.new("Frame")
+                root.Parent = context.Container
+                handle = {Root = root, Name = options.Name, Flag = options.Flag, NoConfig = true}
+                function handle:Refresh()
+                    orphan = Instance.new("Frame")
+                    orphan.Parent = context.Library.Layer
+                    error("initial refresh failure")
+                end
+                function handle:Destroy() root:Destroy() end
+                return handle
+            end)
+            assert(not pcall(function() section:Widget("RefreshLayerFailure", {Flag = "refresh-layer-failure"}) end), "failing initial refresh unexpectedly succeeded")
+            assert(handle and handle.Destroyed and ui:GetWidget("refresh-layer-failure") == nil, "failed refresh retained the adopted handle")
+            assert(orphan and orphan.Parent == nil, "failed refresh retained an extra layer root")
+            assert(sentinel.Parent == ui.Layer, "rollback destroyed a preexisting layer root")
+        end)
+    end)
 end
