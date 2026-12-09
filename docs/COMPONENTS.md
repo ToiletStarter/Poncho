@@ -11,7 +11,10 @@ Create a library with `Poncho.new(options)`. A library owns its GUI, windows, wi
 | `CreateWindow(options)` / `CreateSubWindow(options)` | Create an owned window. Windows expose tabs and sections through their returned handles. |
 | `SetVisible(boolean)` | Shows or hides owned windows and notification UI. Hiding also closes owned popups and cancels captures and drags. |
 | `SetToggleKey(binding)` | Replaces the library visibility binding after parsing it through Poncho input handling. |
-| `GetWidget(flag)`, `GetFlag(flag)`, `SetFlag(flag, value, silent)`, `OnFlagChanged(flag, callback)` | Work with a live flagged widget and its validated value. Unknown or destroyed flags are rejected. |
+| `GetWidget(flag)` | Returns the live widget for a registered flag, or nil when it is not currently registered. |
+| `GetFlag(flag)` | Returns the live widget value when registered; otherwise it returns a copy of cached loaded/config state when present, which may be nil for an unknown flag. |
+| `SetFlag(flag, value, silent)` | Requires a live registered widget and returns `false, reason` for an unknown/destroyed flag or rejected value. |
+| `OnFlagChanged(flag, callback)` | Returns an owned subscription scoped to changes with the requested flag. It may be connected before a widget registers that flag. |
 | `CreateScope()` / `OnUnload(callback)` | Attach consumer-owned handles, tasks, or cleanup to the library lifetime. |
 | `RegisterWidget(name, constructor)` | Registers a custom widget factory. The factory must return a real handle; construction failure rolls back adopted owned resources. |
 | `RegisterContextAction(name, callback, options)` | Adds an owned context action and returns an idempotent removal token. |

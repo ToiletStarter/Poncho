@@ -62,8 +62,6 @@ local function updateStatus()
 end
 render()
 updateStatus()
-local color = handles.Color:GetColor()
-ui:SetTheme({Accent = color})
 local saved, detail = ui:SaveConfig()
 if not saved then ui:Notify({Title = "Configuration unavailable", Text = tostring(detail), Type = "Warning"}) end
 getgenv().__PONCHO_SHOWCASE = {UI = ui, Window = window, Preview = preview, Controls = controls, Overview = overview, Settings = settings, Handles = handles, SettingsHandles = settingsHandles}

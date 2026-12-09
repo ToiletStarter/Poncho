@@ -168,19 +168,119 @@ function Section:SetCollapsed(collapsed)
     self:Refresh()
 end
 
+function Section:_addCustom(constructor, options)
+    local library = self.Library
+    local container = self.Columns[1]
+    local attempt = Ownership.new(nil, function(detail) library:_Error(detail) end)
+    local loaded = Util.Copy(library.Loaded)
+    local roots = {}
+    for _, child in ipairs(container:GetChildren()) do roots[child] = true end
+    local descendants = {}
+    for _, child in ipairs(library.Layer:GetDescendants()) do descendants[child] = true end
+    local sectionContext = setmetatable({Scope = attempt}, {__index = function(_, name)
+        local value = self[name]
+        if type(value) == "function" then return function(_, ...) return value(self, ...) end end
+        return value
+    end})
+    local created
+    local ok, result = xpcall(function()
+        local handle = constructor({Library = library, Container = container, Section = sectionContext, Scope = attempt}, options)
+        if self.Destroyed or attempt.Destroyed then error("section was destroyed during widget construction", 0) end
+        created = handle
+        if type(handle) == "table" and typeof(handle.Root) == "Instance" then attempt:Give(handle.Root, "root") end
+        assert(type(handle) == "table", "widget factory must return a handle")
+        assert(typeof(handle.Root) == "Instance" and handle.Root:IsA("GuiObject"), "widget handle requires a GUI Root")
+        assert(type(handle.Refresh) == "function" and type(handle.Destroy) == "function", "widget handle requires Refresh and Destroy methods")
+        handle.Section = self
+        handle.Column = options.Column and math.floor(Util.Clamp(Util.Finite(options.Column, 1), 1, self.RequestedColumns))
+        handle.Library = library
+        local destroy, root, disposed = handle.Destroy, handle.Root, false
+        local section, scope = self, attempt
+        function handle:Destroy()
+            if disposed then return end
+            disposed = true
+            section.Scope:Remove(self)
+            Util.Remove(section.Widgets, self)
+            library:_UnregisterWidget(self)
+            library.Animation:CancelTree(root)
+            library.Theme:UnbindTree(root)
+            library.Layout:UnbindTree(root)
+            local completed, detail = xpcall(function() destroy(self) end, debug.traceback)
+            self.Destroyed = true
+            library:_DisposeTree(root)
+            scope:Remove(root)
+            scope:Destroy()
+            if not section.Destroyed then section:Refresh() end
+            if not completed then library:_Error(detail) end
+        end
+        attempt:Give(handle, "handle")
+        self.Scope:Give(handle)
+        attempt:Remove(handle)
+        library:_RegisterWidget(handle)
+        self.Widgets[#self.Widgets + 1] = handle
+        self:Refresh(true)
+        return handle
+    end, debug.traceback)
+    if not ok then
+        local owned = created and self.Scope.ByItem[created] ~= nil
+        if owned then
+            self.Scope:Clean(created)
+        else
+            local rollbackRoots, seen = {}, {}
+            local function add(root)
+                if typeof(root) == "Instance" and not seen[root] then
+                    seen[root] = true
+                    rollbackRoots[#rollbackRoots + 1] = root
+                end
+            end
+            if type(created) == "table" then add(created.Root) end
+            for _, record in ipairs(attempt.Items) do add(record.Item) end
+            for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
+            local retained = {}
+            local function retain(root)
+                if typeof(root) == "Instance" then retained[root] = true end
+            end
+            for _, window in ipairs(library.Windows or {}) do
+                retain(window.Root)
+                retain(window.RestoreHandle)
+            end
+            for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
+            for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
+                retain(record.Root)
+                retain(record.Backdrop)
+            end
+            for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
+            for _, child in ipairs(library.Layer:GetDescendants()) do
+                if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
+            end
+            for _, root in ipairs(rollbackRoots) do
+                library.Animation:CancelTree(root)
+                library.Theme:UnbindTree(root)
+                library.Layout:UnbindTree(root)
+            end
+            for _, root in ipairs(rollbackRoots) do
+                library:_DisposeTree(root)
+                attempt:Remove(root)
+            end
+            attempt:Destroy()
+        end
+        library.Loaded = loaded
+        self.Reflowing = false
+        local refreshed, detail = pcall(self.Refresh, self)
+        if not refreshed then self.Reflowing = false; library:_Error(detail) end
+        error(result, 0)
+    end
+    return result
+end
+
 function Section:_add(factory, options)
     options = Util.Copy(options or {})
     options.Name = options.Name or options.Text or factory
     local constructor = self.Library.RegisteredWidgets[factory] or Widgets[factory]
     assert(constructor, "unknown Poncho widget: " .. tostring(factory))
+    if constructor ~= Widgets[factory] then return self:_addCustom(constructor, options) end
     local owned, roots, indexed = {}, {}, {}
     local loaded = Util.Copy(self.Library.Loaded)
-    local boundary = constructor ~= Widgets[factory] and self.Library.Layer
-    local descendants
-    if boundary then
-        descendants = {}
-        for _, child in ipairs(boundary:GetDescendants()) do descendants[child] = true end
-    end
     for _, widget in ipairs(self.Library.Widgets) do indexed[widget] = true end
     for _, record in ipairs(self.Scope.Items) do owned[record.Item] = true end
     for _, column in ipairs(self.Columns) do
@@ -194,25 +294,6 @@ function Section:_add(factory, options)
         result.Section = self
         result.Column = options.Column and math.floor(Util.Clamp(Util.Finite(options.Column, 1), 1, self.RequestedColumns))
         result.Library = self.Library
-        if constructor ~= Widgets[factory] then
-            local destroy, root, disposed = result.Destroy, result.Root, false
-            local section, library = self, self.Library
-            function result:Destroy()
-                if disposed then return end
-                disposed = true
-                section.Scope:Remove(self)
-                Util.Remove(section.Widgets, self)
-                library:_UnregisterWidget(self)
-                library.Animation:CancelTree(root)
-                library.Theme:UnbindTree(root)
-                library.Layout:UnbindTree(root)
-                local completed, detail = xpcall(function() destroy(self) end, debug.traceback)
-                self.Destroyed = true
-                library:_DisposeTree(root)
-                if not section.Destroyed then section:Refresh() end
-                if not completed then library:_Error(detail) end
-            end
-        end
         self.Scope:Give(result)
         self.Library:_RegisterWidget(result)
         self.Widgets[#self.Widgets + 1] = result
@@ -221,17 +302,9 @@ function Section:_add(factory, options)
     end, debug.traceback)
     if not ok then
         local rollbackRoots = {}
-        if boundary then
-            for _, child in ipairs(boundary:GetDescendants()) do
-                if not descendants[child] and (child.Parent == boundary or descendants[child.Parent]) then
-                    rollbackRoots[#rollbackRoots + 1] = child
-                end
-            end
-        else
-            for _, column in ipairs(self.Columns) do
-                for _, child in ipairs(column:GetChildren()) do
-                    if not roots[child] then rollbackRoots[#rollbackRoots + 1] = child end
-                end
+        for _, column in ipairs(self.Columns) do
+            for _, child in ipairs(column:GetChildren()) do
+                if not roots[child] then rollbackRoots[#rollbackRoots + 1] = child end
             end
         end
         for _, child in ipairs(rollbackRoots) do
@@ -747,9 +820,11 @@ function Window:_AvoidOverlap()
     local function place(x, y)
         x = Util.Clamp(x, parentPosition.X + 8, parentPosition.X + math.max(8, viewport.X - current.Width - 8))
         y = Util.Clamp(y, parentPosition.Y + 8, parentPosition.Y + math.max(8, viewport.Y - current.Height - 8))
-        local candidate = {X = x, Y = y, Width = current.Width, Height = current.Height}
+        local offsetX = math.floor(x - parentPosition.X)
+        local offsetY = math.floor(y - parentPosition.Y)
+        local candidate = {X = parentPosition.X + offsetX, Y = parentPosition.Y + offsetY, Width = current.Width, Height = current.Height}
         for _, rect in ipairs(rects) do if overlaps(candidate, rect) then return false end end
-        self.Root.Position = UDim2.fromOffset(math.floor(x - parentPosition.X), math.floor(y - parentPosition.Y))
+        self.Root.Position = UDim2.fromOffset(offsetX, offsetY)
         return true
     end
     for _, rect in ipairs(colliding) do
@@ -938,7 +1013,24 @@ function Window:RequestClose(force)
     if self.ClosePending then return self.CloseConfirmation end
     if self.ConfirmClose and force ~= true then
         self.ClosePending = true
-        local record = self.Library:Confirm({Owner = self, Title = "Close " .. tostring(self.Title.Text) .. "?", Text = "This will unload the interface and run its teardown handlers.", ConfirmText = "Close script", CancelText = "Keep open", Destructive = true, OnConfirm = function() self:_ApplyClose() end, OnCancel = function()
+        local title, text, confirmText, warning
+        if self.CloseBehavior == "Hide" then
+            title = "Hide " .. tostring(self.Title.Text) .. "?"
+            text = "This will hide the window. You can reopen it later."
+            confirmText = "Hide window"
+            warning = false
+        elseif self.CloseBehavior == "Destroy" then
+            title = "Destroy " .. tostring(self.Title.Text) .. "?"
+            text = "This will destroy the window and release its controls."
+            confirmText = "Destroy window"
+            warning = true
+        else
+            title = "Close " .. tostring(self.Title.Text) .. "?"
+            text = "This will unload the interface and run its teardown handlers."
+            confirmText = "Close script"
+            warning = true
+        end
+        local record = self.Library:Confirm({Owner = self, Title = title, Text = text, ConfirmText = confirmText, CancelText = "Keep open", Warning = warning, Destructive = warning, OnConfirm = function() self:_ApplyClose() end, OnCancel = function()
             self.ClosePending = false
             self.CloseConfirmation = nil
         end})
@@ -1086,7 +1178,6 @@ function Window:SetExpanded(expanded)
     self:SetMinimized(false, true)
     self.Expanded = expanded
     if expanded then
-        self.NormalSize = self.LogicalSize
         local viewport = self.Library.Layer.AbsoluteSize
         self.LogicalSize = Vector2.new(math.min(640, (viewport.X - 24) / self.Scale.Scale), math.min(780, (viewport.Y - 24) / self.Scale.Scale))
     else self.LogicalSize = self.NormalSize end

@@ -178,6 +178,7 @@ function Animation.new(flags, runtime)
         _tweenByProperty = {},
         _motions = {},
         _sequenceSet = {},
+        _orbitByViewport = {},
         _springHandle = nil,
         _destroyed = false,
         _destroying = false,
@@ -351,13 +352,17 @@ function Animation:Tween(instance, duration, goals, easingStyle, easingDirection
     if self._destroyed or not isAlive(instance) or type(goals) ~= "table" then
         return nil
     end
-    for property in pairs(goals) do
+    local tweenGoals = {}
+    for property, value in pairs(goals) do
+        tweenGoals[property] = value
+    end
+    for property in pairs(tweenGoals) do
         self:_cancelSequenceTween(instance, property)
         self:_cancelTween(instance, property)
         self:_cancelSpring(instance, property)
     end
     if self:_disabled() then
-        for property, value in pairs(goals) do
+        for property, value in pairs(tweenGoals) do
             pcall(function()
                 instance[property] = value
             end)
@@ -372,19 +377,19 @@ function Animation:Tween(instance, duration, goals, easingStyle, easingDirection
     local style = easingStyle or Enum.EasingStyle.Quad
     local direction = easingDirection or Enum.EasingDirection.Out
     local ok, tween = pcall(function()
-        return tweenService:Create(instance, TweenInfo.new(effectiveDuration, style, direction), goals)
+        return tweenService:Create(instance, TweenInfo.new(effectiveDuration, style, direction), tweenGoals)
     end)
     if not ok or not tween then
         return nil
     end
-    local record = {Instance = instance, Tween = tween, Goals = goals, Removed = false, Connection = nil}
+    local record = {Instance = instance, Tween = tween, Goals = tweenGoals, Removed = false, Connection = nil}
     self._tweenRecords[tween] = record
     local properties = self._tweenByProperty[instance]
     if not properties then
         properties = {}
         self._tweenByProperty[instance] = properties
     end
-    for property in pairs(goals) do
+    for property in pairs(tweenGoals) do
         properties[property] = record
     end
     table.insert(self.Tweens, tween)
@@ -555,6 +560,7 @@ function Animation:Spring(instance, property, target, settings)
     if not currentComponents or not targetComponents then
         error("unsupported spring value type: " .. tostring(kind), 2)
     end
+    self:_cancelSequenceTween(instance, property)
     self:_cancelTween(instance, property)
     if self:_disabled() then
         self:_cancelSpring(instance, property)
@@ -768,7 +774,13 @@ function Animation:Cancel(instance, property)
     if not instance then
         return false
     end
-    local cancelled = self:_cancelTween(instance, property)
+    local cancelled = false
+    for _, controller in ipairs(copyArray(self.Sequences)) do
+        if self:_sequenceMatches(controller, instance, property, nil) then
+            cancelled = self:_cancelSequence(controller) or cancelled
+        end
+    end
+    cancelled = self:_cancelTween(instance, property) or cancelled
     local properties = self.Springs[instance]
     if properties then
         local names = {}
@@ -783,11 +795,6 @@ function Animation:Cancel(instance, property)
     end
     if not self:_hasSprings() then
         self:_stopSpringLoop()
-    end
-    for _, controller in ipairs(copyArray(self.Sequences)) do
-        if self:_sequenceMatches(controller, instance, property, nil) then
-            cancelled = self:_cancelSequence(controller) or cancelled
-        end
     end
     local motions = {}
     for record in pairs(self._motions) do
@@ -813,6 +820,11 @@ function Animation:CancelTree(root)
         return false
     end
     local cancelled = false
+    for _, controller in ipairs(copyArray(self.Sequences)) do
+        if self:_sequenceMatches(controller, nil, nil, root) then
+            cancelled = self:_cancelSequence(controller) or cancelled
+        end
+    end
     local tweens = {}
     for _, record in pairs(self._tweenRecords) do
         if isDescendantOrSelf(record.Instance, root) then
@@ -835,11 +847,6 @@ function Animation:CancelTree(root)
     end
     if not self:_hasSprings() then
         self:_stopSpringLoop()
-    end
-    for _, controller in ipairs(copyArray(self.Sequences)) do
-        if self:_sequenceMatches(controller, nil, nil, root) then
-            cancelled = self:_cancelSequence(controller) or cancelled
-        end
     end
     local motions = {}
     for record in pairs(self._motions) do
@@ -977,6 +984,10 @@ function Animation:OrbitViewport(viewport, model, options)
     if self._destroyed or not isAlive(viewport) then
         return nil
     end
+    local previous = self._orbitByViewport[viewport]
+    if previous then
+        disconnect(previous)
+    end
     local priorCamera
     pcall(function()
         priorCamera = viewport.CurrentCamera
@@ -1033,10 +1044,19 @@ function Animation:OrbitViewport(viewport, model, options)
     local result = {Camera = camera, Model = subject, Connection = nil}
     self:_trackMotion({viewport, subject}, function()
         disconnect(ticker)
+        if self._orbitByViewport[viewport] == result then
+            self._orbitByViewport[viewport] = nil
+        end
         if isAlive(viewport) then
+            local currentCamera
             pcall(function()
-                viewport.CurrentCamera = priorCamera
+                currentCamera = viewport.CurrentCamera
             end)
+            if currentCamera == camera then
+                pcall(function()
+                    viewport.CurrentCamera = priorCamera
+                end)
+            end
         end
         pcall(function()
             camera:Destroy()
@@ -1052,6 +1072,7 @@ function Animation:OrbitViewport(viewport, model, options)
     end
     result.Destroy = result.Stop
     result.Cancel = result.Stop
+    self._orbitByViewport[viewport] = result
     local function update(delta)
         if self._destroyed or not isAlive(viewport) then
             result:Disconnect()

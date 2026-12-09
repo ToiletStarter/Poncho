@@ -16,6 +16,51 @@ local Runtime = loadModule("Runtime")
 local Signal = loadModule("Signal")
 local passed, failed = 0, 0
 
+local function withTweenFixture(callback)
+    local getService = environment.game.GetService
+    local tweenInfo = environment.TweenInfo
+    local tweenService = {Created = {}}
+    function tweenService:Create(instance, info, goals)
+        local tween = {Completed = Mock.signal(), Instance = instance, Info = info, Goals = goals, Active = true}
+        function tween:Play()
+            self.Played = true
+        end
+        function tween:Cancel()
+            if not self.Active then
+                return
+            end
+            self.Active = false
+            self.Cancelled = true
+            self.Completed:Fire()
+        end
+        self.Created[#self.Created + 1] = tween
+        return tween
+    end
+    environment.game.GetService = function(self, name)
+        if name == "TweenService" then
+            return tweenService
+        end
+        return getService(self, name)
+    end
+    environment.TweenInfo = {new = function()
+        return {}
+    end}
+    local runtime = Runtime.new(heartbeat)
+    local animation = loadModule("Animation").new({}, runtime)
+    local root = Mock.instance("Folder")
+    local ok, detail = xpcall(function()
+        callback(animation, tweenService, root)
+    end, function(detail)
+        return debug.traceback(tostring(detail), 2)
+    end)
+    animation:Destroy()
+    runtime:Destroy()
+    root:Destroy()
+    environment.game.GetService = getService
+    environment.TweenInfo = tweenInfo
+    assert(ok, detail)
+end
+
 local function test(name, callback)
     table.clear(warnings)
     local ok, detail = xpcall(callback, function(detail) return debug.traceback(tostring(detail), 2) end)
@@ -143,6 +188,120 @@ test("external tween replacement cancels the owning sequence before completion",
     root:Destroy()
     environment.game.GetService = getService
     environment.TweenInfo = tweenInfo
+end)
+
+test("spring replacement cancels its sequence without touching another property", function()
+    withTweenFixture(function(animation, tweenService, root)
+        local frame = Mock.instance("Frame")
+        frame.Parent = root
+        frame.Rotation = 0
+        frame.BackgroundTransparency = 0
+        local callbacks = 0
+        local unrelated = 0
+        local owned = animation:Sequence({
+            {Target = frame, Goals = {Rotation = 10}, Duration = 1},
+            {Callback = function()
+                callbacks += 1
+            end},
+        })
+        animation:Sequence({
+            {Target = frame, Goals = {BackgroundTransparency = 0.5}, Duration = 1},
+            {Callback = function()
+                unrelated += 1
+            end},
+        })
+        assert(#tweenService.Created == 2, "fixtures did not start both sequence tweens")
+        assert(animation:Spring(frame, "Rotation", 20) ~= nil, "spring replacement did not start")
+        assert(callbacks == 0 and owned.Cancelled and owned.Done, "spring replacement advanced its cancelled sequence")
+        assert(animation:Snapshot().Sequences == 1, "spring replacement cancelled an unrelated-property sequence")
+        tweenService.Created[2].Completed:Fire()
+        assert(unrelated == 1 and animation:Snapshot().Sequences == 0, "unrelated-property sequence did not complete")
+    end)
+end)
+
+test("property cancellation stops its sequence before native tween completion", function()
+    withTweenFixture(function(animation, tweenService, root)
+        local frame = Mock.instance("Frame")
+        frame.Parent = root
+        frame.Rotation = 0
+        frame.BackgroundTransparency = 0
+        local callbacks = 0
+        local unrelated = 0
+        local owned = animation:Sequence({
+            {Target = frame, Goals = {Rotation = 10}, Duration = 1},
+            {Callback = function()
+                callbacks += 1
+            end},
+        })
+        animation:Sequence({
+            {Target = frame, Goals = {BackgroundTransparency = 0.5}, Duration = 1},
+            {Callback = function()
+                unrelated += 1
+            end},
+        })
+        assert(#tweenService.Created == 2, "fixtures did not start both sequence tweens")
+        assert(animation:Cancel(frame, "Rotation"), "property cancellation did not find its tween")
+        assert(callbacks == 0 and owned.Cancelled and owned.Done, "property cancellation advanced its cancelled sequence")
+        assert(animation:Snapshot().Sequences == 1, "property cancellation cancelled an unrelated-property sequence")
+        tweenService.Created[2].Completed:Fire()
+        assert(unrelated == 1 and animation:Snapshot().Sequences == 0, "unrelated-property sequence did not complete")
+    end)
+end)
+
+test("tree cancellation stops contained sequences before native tween completion", function()
+    withTweenFixture(function(animation, tweenService, root)
+        local branch = Mock.instance("Folder")
+        branch.Parent = root
+        local contained = Mock.instance("Frame")
+        contained.Parent = branch
+        contained.Rotation = 0
+        local outside = Mock.instance("Frame")
+        outside.Parent = root
+        outside.Rotation = 0
+        local callbacks = 0
+        local unrelated = 0
+        local owned = animation:Sequence({
+            {Target = contained, Goals = {Rotation = 10}, Duration = 1},
+            {Callback = function()
+                callbacks += 1
+            end},
+        })
+        animation:Sequence({
+            {Target = outside, Goals = {Rotation = 10}, Duration = 1},
+            {Callback = function()
+                unrelated += 1
+            end},
+        })
+        assert(#tweenService.Created == 2, "fixtures did not start both sequence tweens")
+        assert(animation:CancelTree(branch), "tree cancellation did not find its tween")
+        assert(callbacks == 0 and owned.Cancelled and owned.Done, "tree cancellation advanced its cancelled sequence")
+        assert(animation:Snapshot().Sequences == 1, "tree cancellation cancelled an unrelated sequence")
+        tweenService.Created[2].Completed:Fire()
+        assert(unrelated == 1 and animation:Snapshot().Sequences == 0, "unrelated sequence did not complete")
+    end)
+end)
+
+test("tween records snapshot mutable goals before sequence replacement", function()
+    withTweenFixture(function(animation, tweenService, root)
+        local target = Mock.instance("NumberValue")
+        target.Parent = root
+        target.Value = 0
+        local callbacks = 0
+        local goals = {Value = 10}
+        local owned = animation:Sequence({
+            {Target = target, Goals = goals, Duration = 1},
+            {Callback = function()
+                callbacks += 1
+            end},
+        })
+        assert(#tweenService.Created == 1, "fixture did not start the sequence tween")
+        goals.Value = nil
+        goals.Rotation = 45
+        assert(animation:Tween(target, 1, {Value = 20}) ~= nil, "replacement tween was not created")
+        assert(callbacks == 0 and owned.Cancelled and owned.Done, "replacement did not match mutable sequence goals")
+        local captured = tweenService.Created[1].Goals
+        assert(captured ~= goals and captured.Value == 10 and captured.Rotation == nil, "native tween retained the caller goals table")
+    end)
 end)
 
 print("PONCHO_LIFECYCLE_EDGES_RESULT", passed, failed)

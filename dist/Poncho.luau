@@ -193,6 +193,7 @@ function Animation.new(flags, runtime)
         _tweenByProperty = {},
         _motions = {},
         _sequenceSet = {},
+        _orbitByViewport = {},
         _springHandle = nil,
         _destroyed = false,
         _destroying = false,
@@ -366,13 +367,17 @@ function Animation:Tween(instance, duration, goals, easingStyle, easingDirection
     if self._destroyed or not isAlive(instance) or type(goals) ~= "table" then
         return nil
     end
-    for property in pairs(goals) do
+    local tweenGoals = {}
+    for property, value in pairs(goals) do
+        tweenGoals[property] = value
+    end
+    for property in pairs(tweenGoals) do
         self:_cancelSequenceTween(instance, property)
         self:_cancelTween(instance, property)
         self:_cancelSpring(instance, property)
     end
     if self:_disabled() then
-        for property, value in pairs(goals) do
+        for property, value in pairs(tweenGoals) do
             pcall(function()
                 instance[property] = value
             end)
@@ -387,19 +392,19 @@ function Animation:Tween(instance, duration, goals, easingStyle, easingDirection
     local style = easingStyle or Enum.EasingStyle.Quad
     local direction = easingDirection or Enum.EasingDirection.Out
     local ok, tween = pcall(function()
-        return tweenService:Create(instance, TweenInfo.new(effectiveDuration, style, direction), goals)
+        return tweenService:Create(instance, TweenInfo.new(effectiveDuration, style, direction), tweenGoals)
     end)
     if not ok or not tween then
         return nil
     end
-    local record = {Instance = instance, Tween = tween, Goals = goals, Removed = false, Connection = nil}
+    local record = {Instance = instance, Tween = tween, Goals = tweenGoals, Removed = false, Connection = nil}
     self._tweenRecords[tween] = record
     local properties = self._tweenByProperty[instance]
     if not properties then
         properties = {}
         self._tweenByProperty[instance] = properties
     end
-    for property in pairs(goals) do
+    for property in pairs(tweenGoals) do
         properties[property] = record
     end
     table.insert(self.Tweens, tween)
@@ -570,6 +575,7 @@ function Animation:Spring(instance, property, target, settings)
     if not currentComponents or not targetComponents then
         error("unsupported spring value type: " .. tostring(kind), 2)
     end
+    self:_cancelSequenceTween(instance, property)
     self:_cancelTween(instance, property)
     if self:_disabled() then
         self:_cancelSpring(instance, property)
@@ -783,7 +789,13 @@ function Animation:Cancel(instance, property)
     if not instance then
         return false
     end
-    local cancelled = self:_cancelTween(instance, property)
+    local cancelled = false
+    for _, controller in ipairs(copyArray(self.Sequences)) do
+        if self:_sequenceMatches(controller, instance, property, nil) then
+            cancelled = self:_cancelSequence(controller) or cancelled
+        end
+    end
+    cancelled = self:_cancelTween(instance, property) or cancelled
     local properties = self.Springs[instance]
     if properties then
         local names = {}
@@ -798,11 +810,6 @@ function Animation:Cancel(instance, property)
     end
     if not self:_hasSprings() then
         self:_stopSpringLoop()
-    end
-    for _, controller in ipairs(copyArray(self.Sequences)) do
-        if self:_sequenceMatches(controller, instance, property, nil) then
-            cancelled = self:_cancelSequence(controller) or cancelled
-        end
     end
     local motions = {}
     for record in pairs(self._motions) do
@@ -828,6 +835,11 @@ function Animation:CancelTree(root)
         return false
     end
     local cancelled = false
+    for _, controller in ipairs(copyArray(self.Sequences)) do
+        if self:_sequenceMatches(controller, nil, nil, root) then
+            cancelled = self:_cancelSequence(controller) or cancelled
+        end
+    end
     local tweens = {}
     for _, record in pairs(self._tweenRecords) do
         if isDescendantOrSelf(record.Instance, root) then
@@ -850,11 +862,6 @@ function Animation:CancelTree(root)
     end
     if not self:_hasSprings() then
         self:_stopSpringLoop()
-    end
-    for _, controller in ipairs(copyArray(self.Sequences)) do
-        if self:_sequenceMatches(controller, nil, nil, root) then
-            cancelled = self:_cancelSequence(controller) or cancelled
-        end
     end
     local motions = {}
     for record in pairs(self._motions) do
@@ -992,6 +999,10 @@ function Animation:OrbitViewport(viewport, model, options)
     if self._destroyed or not isAlive(viewport) then
         return nil
     end
+    local previous = self._orbitByViewport[viewport]
+    if previous then
+        disconnect(previous)
+    end
     local priorCamera
     pcall(function()
         priorCamera = viewport.CurrentCamera
@@ -1048,10 +1059,19 @@ function Animation:OrbitViewport(viewport, model, options)
     local result = {Camera = camera, Model = subject, Connection = nil}
     self:_trackMotion({viewport, subject}, function()
         disconnect(ticker)
+        if self._orbitByViewport[viewport] == result then
+            self._orbitByViewport[viewport] = nil
+        end
         if isAlive(viewport) then
+            local currentCamera
             pcall(function()
-                viewport.CurrentCamera = priorCamera
+                currentCamera = viewport.CurrentCamera
             end)
+            if currentCamera == camera then
+                pcall(function()
+                    viewport.CurrentCamera = priorCamera
+                end)
+            end
         end
         pcall(function()
             camera:Destroy()
@@ -1067,6 +1087,7 @@ function Animation:OrbitViewport(viewport, model, options)
     end
     result.Destroy = result.Stop
     result.Cancel = result.Stop
+    self._orbitByViewport[viewport] = result
     local function update(delta)
         if self._destroyed or not isAlive(viewport) then
             result:Disconnect()
@@ -1176,7 +1197,7 @@ local function decode(value)
 end
 
 local function result(adapter, ok, value)
-    cache[adapter] = {ok, value}
+    if ok then cache[adapter] = {ok, value} end
     return ok, value
 end
 
@@ -1710,12 +1731,13 @@ function Config:Save(values, profile)
     if values == nil then
         values = self.Values
     end
-    local validValues, valueDetail = validateConfigTable(values, "config values")
+    local valueSnapshot = clone(values)
+    local metadataSnapshot = clone(self.Metadata or {})
+    local validValues, valueDetail = validateConfigTable(valueSnapshot, "config values")
     if not validValues then
         return fail(self, valueDetail)
     end
-    local metadata = self.Metadata or {}
-    local validMetadata, metadataDetail = validateConfigTable(metadata, "metadata")
+    local validMetadata, metadataDetail = validateConfigTable(metadataSnapshot, "metadata")
     if not validMetadata then
         return fail(self, metadataDetail)
     end
@@ -1729,19 +1751,26 @@ function Config:Save(values, profile)
     end
     local payload = self:Encode({
         SchemaVersion = 2,
-        Values = values,
-        Metadata = metadata,
+        Values = valueSnapshot,
+        Metadata = metadataSnapshot,
     })
     if not payload then
         return false, self.LastError
     end
+    self.SaveLocks = self.SaveLocks or {}
+    local lock = string.lower(target)
+    if self.SaveLocks[lock] then
+        return fail(self, "save already in progress")
+    end
+    self.SaveLocks[lock] = true
     local written, detail = self:_WriteVerified(path, payload, "config write not verified")
+    self.SaveLocks[lock] = nil
     if not written then
         return false, detail
     end
     self.Profile = target
-    self.Values = clone(values)
-    self.Metadata = clone(metadata)
+    self.Values = clone(valueSnapshot)
+    self.Metadata = clone(metadataSnapshot)
     self.LastMigration = nil
     clearError(self)
     return true, path
@@ -2024,6 +2053,9 @@ function Config:Duplicate(source, destination)
     if not sourcePath or not destinationPath then
         return false, self.LastError
     end
+    if fileExists(self, destinationPath) then
+        return fail(self, "destination profile already exists")
+    end
     local raw, readable = readRaw(self, sourcePath)
     if not readable then
         return fail(self, "config not found")
@@ -2112,8 +2144,12 @@ function ContextMenu:EditValue(widget)
 end
 
 function ContextMenu:Open(widget, point)
-    if widget.Destroyed or widget.Enabled == false then return nil end
     local library = self.Library
+    if widget.Destroyed or widget.Enabled == false then return nil end
+    if type(library.CanInteract) == "function" then
+        if library:CanInteract(widget.Root) == false then return nil end
+        if point and Util.Contains(widget.Root, point) and library:CanInteract(widget.Root, point) == false then return nil end
+    end
     local entries = {}
     local function action(label, callback, selected)
         entries[#entries + 1] = {Label = label, Callback = callback, Selected = selected}
@@ -2151,20 +2187,23 @@ function ContextMenu:Open(widget, point)
     table.sort(names)
     for _, name in ipairs(names) do
         local registered = self.Actions[name]
-        local applicable = true
-        if registered.AppliesTo then
-            local ok, result = pcall(registered.AppliesTo, widget)
-            applicable = ok and result == true
-            if not ok then library:_Error(result) end
-        end
-        if applicable then
-            action(name, function()
-                if self.Actions[name] == registered then registered.Callback(widget) end
-            end)
+        if registered then
+            local applicable = true
+            if registered.AppliesTo then
+                local ok, result = pcall(registered.AppliesTo, widget)
+                applicable = ok and result == true
+                if not ok then library:_Error(result) end
+            end
+            if applicable and self.Actions[name] == registered then
+                action(name, function()
+                    if self.Actions[name] == registered then registered.Callback(widget) end
+                end)
+            end
         end
     end
     if #entries == 0 then return nil end
-    self.Record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
+    local record
+    record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
         local title = library.Layout:Text(content, widget.Name or "Control", {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold, Size = 13})
         title.Size = UDim2.new(1, 0, 0, 24)
         local list = Util.Create("ScrollingFrame", {Name = "Actions", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 1, -30), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2}, content)
@@ -2179,9 +2218,15 @@ function ContextMenu:Open(widget, point)
                 if not ok then library:_Error(detail) end
             end))
         end
-    end, {Name = "ContextMenu", Position = Vector2.new(point.X, point.Y) - library.PopupLayer.AbsolutePosition, OnClose = function() self.Root = nil end})
-    self.Root = self.Record and self.Record.Root
-    return self.Record
+    end, {Name = "ContextMenu", Position = Vector2.new(point.X, point.Y) - library.PopupLayer.AbsolutePosition, OnClose = function()
+        if self.Record == record then
+            self.Record = nil
+            self.Root = nil
+        end
+    end})
+    self.Record = record
+    self.Root = record and record.Root
+    return record
 end
 
 function ContextMenu:Attach(instance, widget)
@@ -2258,6 +2303,15 @@ local function serializedValue(widget)
     return widget:Get()
 end
 
+local function bindingMetadata(input, binding)
+    local parsed = input:Parse(binding)
+    if parsed == nil then return "None" end
+    if type(parsed) ~= "table" then return parsed.Name end
+    local modifiers = {}
+    for index, modifier in ipairs(parsed.Modifiers or {}) do modifiers[index] = modifier.Name end
+    return {Key = parsed.Key.Name, Modifiers = modifiers}
+end
+
 local function invoke(library, callback)
     if type(callback) ~= "function" then return end
     local ok, detail = xpcall(callback, debug.traceback)
@@ -2280,7 +2334,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = options.DisableAnimations == true, AnimationSpeed = 1}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -2289,6 +2343,18 @@ function Poncho.new(options)
     self.SessionKey = sessionKey
     local ok, detail = xpcall(function()
         self.Runtime = self.Owner:Give(Runtime.new(nil, function(message) self:_Error(message) end))
+        local guiService
+        pcall(function() guiService = game:GetService("GuiService") end)
+        self.GuiService = guiService
+        self:_RefreshReducedMotion()
+        if guiService then
+            local connected, connection = pcall(function()
+                return guiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
+                    self:_RefreshReducedMotion()
+                end)
+            end)
+            if connected and connection then self.Owner:Give(connection) end
+        end
         self.Animation = self.Owner:Give(Animation.new(self.Flags, self.Runtime))
         self.Theme = self.Owner:Give(Theme.new(self.Animation))
         self.Theme:SetPreset("Poncho", true)
@@ -2302,7 +2368,7 @@ function Poncho.new(options)
         self.Changed = self.Owner:Give(Signal.new())
         self.StateChanged = self.Owner:Give(Signal.new())
         self.StyleChanged = self.Owner:Give(Signal.new())
-        self.Signals = {VisibilityChanged = self.Owner:Give(Signal.new())}
+        self.Signals = {VisibilityChanged = self.Owner:Give(Signal.new()), ToggleKeyChanged = self.Owner:Give(Signal.new())}
 
         self.Config = Config.new({Folder = options.ConfigFolder or "Poncho", Namespace = options.ConfigNamespace, Profile = options.Profile or "default", Adapter = native})
         assert(self.Config.Valid, self.Config.LastError)
@@ -2377,6 +2443,18 @@ function Poncho:_Error(detail)
     self.LastError = tostring(detail)
 end
 
+function Poncho:_RefreshReducedMotion()
+    local systemReducedMotion = false
+    if self.GuiService then
+        local read, value = pcall(function() return self.GuiService.ReducedMotionEnabled end)
+        systemReducedMotion = read and value == true
+    end
+    local effective = self.ManualDisableAnimations == true or (self.Flags.RespectReducedMotion == true and systemReducedMotion)
+    if self.Flags.DisableAnimations == effective then return false end
+    self.Flags.DisableAnimations = effective
+    return true
+end
+
 function Poncho:_DisposeTree(root)
     if not root then return end
     self.Animation:CancelTree(root)
@@ -2410,6 +2488,7 @@ function Poncho:SetToggleKey(binding)
     for _, window in ipairs(self.Windows) do
         if window.Footer then window.Footer.Text = self.Input:Label(parsed) .. "  toggle   •   Ctrl+P  search" end
     end
+    if self.Signals and self.Signals.ToggleKeyChanged then self.Signals.ToggleKeyChanged:Fire(Util.Copy(parsed)) end
     if self.Gui then self:_QueueSave() end
     return true
 end
@@ -2494,6 +2573,10 @@ end
 
 function Poncho:_SetFlag(flag, value, noConfig, silent)
     if not noConfig then self.Loaded[flag] = Util.Copy(value) end
+    if self.Applying and not silent then
+        self.DeferredFlags = self.DeferredFlags or {}
+        self.DeferredFlags[flag] = true
+    end
     if self.StateChanged and not self.Applying then self.StateChanged:Fire(flag, Util.Copy(value)) end
     if not silent then
         local current = value
@@ -2549,6 +2632,8 @@ end
 
 function Poncho:_QueueSave()
     if not self.AutoSave or self.Unloading or self.Applying or self.Initializing then return end
+    self.Dirty = true
+    self.DirtyRevision = (self.DirtyRevision or 0) + 1
     if self.PendingSave then self.PendingSave:Cancel() end
     self.PendingSave = self.Runtime:Delay(0.4, function()
         self.PendingSave = nil
@@ -2752,7 +2837,7 @@ function Poncho:PlayIntro(duration)
     self:StopRain()
     if self.Flags.DisableAnimations then return nil end
     local options = type(duration) == "table" and duration or {}
-    local seconds = Util.Clamp(Util.Finite(options.Duration or duration, 1.7), 0.5, 8) / self.Flags.AnimationSpeed
+    local seconds = Util.Clamp(Util.Finite(options.Duration or duration, 1.7), 0.5, 8)
     local scope = Ownership.new(self.Owner)
     self.IntroScope = scope
     local cover = Util.Create("Frame", {Name = "Intro", BackgroundColor3 = self.Theme:Get("Black"), BackgroundTransparency = 0.4, Active = true, Size = UDim2.fromScale(1, 1)}, self.IntroLayer)
@@ -2785,7 +2870,7 @@ function Poncho:PlayIntro(duration)
     if not options.Manual then
         self.Animation:Tween(self.IntroProgress, seconds, {Size = UDim2.fromScale(1, 1)}, Enum.EasingStyle.Linear)
         self.Animation:Tween(emission, seconds, {Size = UDim2.new(1, -48, 0, 10)}, Enum.EasingStyle.Linear)
-        self.Runtime:Delay(seconds, function() if self.Intro == cover then self:FinishIntro() end end, scope)
+        self.Runtime:Delay(seconds / self.Flags.AnimationSpeed, function() if self.Intro == cover then self:FinishIntro() end end, scope)
     else self:SetIntroProgress(Util.Clamp(Util.Finite(options.Progress, 0), 0, 1), nil, true) end
     return cover
 end
@@ -2935,8 +3020,10 @@ function Poncho:SetStyle(values)
         elseif name == "Scale" then self.Style.Scale = Util.Clamp(Util.Finite(value, 1), 0.65, 1.5)
         elseif name == "ControlBorders" and type(value) == "boolean" then self.Style.ControlBorders = value
         elseif name == "AnimationSpeed" then self.Flags.AnimationSpeed = Util.Clamp(Util.Finite(value, 1), 0.25, 3)
-        elseif name == "DisableAnimations" then self.Flags.DisableAnimations = value == true end
+        elseif name == "DisableAnimations" then self.ManualDisableAnimations = value == true
+        elseif name == "RespectReducedMotion" and type(value) == "boolean" then self.Flags.RespectReducedMotion = value end
     end
+    self:_RefreshReducedMotion()
     if self.Gui then
         self:_ClosePopups()
         self.Layout:Apply()
@@ -2951,7 +3038,8 @@ end
 function Poncho:_Metadata()
     local windows = {}
     for _, window in ipairs(self.Windows) do windows[window.PersistenceKey] = window:Serialize() end
-    return {Style = Util.Merge(self.Style, self.Flags), Theme = self.Theme:Serialize(), Preset = self.Theme.Preset, Windows = windows, ToggleKey = self.Input:Label(self.ToggleKey)}
+    local motion = {AnimationSpeed = self.Flags.AnimationSpeed, DisableAnimations = self.ManualDisableAnimations == true, RespectReducedMotion = self.Flags.RespectReducedMotion ~= false}
+    return {Style = Util.Merge(self.Style, motion), Theme = self.Theme:Serialize(), Preset = self.Theme.Preset, Windows = windows, ToggleKey = bindingMetadata(self.Input, self.ToggleKey)}
 end
 
 function Poncho:_ApplyMetadata(metadata)
@@ -2967,6 +3055,7 @@ end
 
 function Poncho:SaveConfig(profile)
     if self.PendingSave then self.PendingSave:Cancel(); self.PendingSave = nil end
+    local revision = self.DirtyRevision or 0
     local captured, values, metadata = xpcall(function()
         local snapshot = Util.Copy(self.Loaded)
         for _, widget in ipairs(self.Widgets) do
@@ -2979,17 +3068,25 @@ function Poncho:SaveConfig(profile)
     if not valid then self:_Error(validation); return false, validation end
     local ok, detail = self.Config:Save(values, profile)
     if ok then
-        self.Loaded = Util.Copy(values)
+        local current = (self.DirtyRevision or 0) == revision
+        if current then self.Loaded = Util.Copy(values) end
         if self.AutoloadEnabled then
             local startup = self.Config:GetAutoload()
             if not startup or not self.Config:IsFile(self.Config:Path(startup)) then
                 local marked, reason = self.Config:SetAutoload(self.Config.Profile)
                 if not marked then
+                    self.Dirty = true
+                    if not current then self:_QueueSave() end
                     detail = "profile saved, autoload update failed: " .. tostring(reason)
                     self:_Error(detail)
                     return false, detail
                 end
             end
+        end
+        if current then self.Dirty = false
+        else
+            self.Dirty = true
+            self:_QueueSave()
         end
     else self:_Error(detail) end
     return ok, detail
@@ -3031,6 +3128,7 @@ function Poncho:ApplyConfig(values)
             end
         end
         self.Applying = false
+        self.DeferredFlags = nil
         if #failures > 0 and self.StateChanged then
             for _, planned in ipairs(plan) do self.StateChanged:Fire(planned.Widget.Flag, Util.Copy(self.Loaded[planned.Widget.Flag])) end
         end
@@ -3038,6 +3136,7 @@ function Poncho:ApplyConfig(values)
         return false, reason
     end
     self.Applying = true
+    self.DeferredFlags = nil
     for index, item in ipairs(plan) do
         local called, applied, detail = pcall(item.Widget.Set, item.Widget, item.Value, true)
         if not called or applied == false then return rollback(tostring(called and detail or applied), index) end
@@ -3058,14 +3157,26 @@ function Poncho:ApplyConfig(values)
             if not notified then self:_Error(detail) end
         end
     end
+    for _, item in ipairs(plan) do
+        local captured, live = pcall(item.Widget.Get, item.Widget)
+        if captured then item.Live = Util.Copy(live) else self:_Error(live) end
+    end
+    local deferred = self.DeferredFlags
+    self.DeferredFlags = nil
     self.Applying = false
     if self.StateChanged then
+        local planned = {}
         for _, item in ipairs(plan) do
+            planned[item.Widget.Flag] = true
             local value = Util.Copy(self.Loaded[item.Widget.Flag])
             self.StateChanged:Fire(item.Widget.Flag, value)
             self.Changed:Fire(item.Widget.Flag, Util.Copy(value), item.Live)
         end
+        for flag in pairs(deferred or {}) do
+            if not planned[flag] then self.StateChanged:Fire(flag, Util.Copy(self.Loaded[flag])) end
+        end
     end
+    if deferred and next(deferred) then self:_QueueSave() end
     return true
 end
 
@@ -3082,7 +3193,7 @@ function Poncho:ClearAutoload()
 end
 
 function Poncho:LoadConfig(profile)
-    if self.PendingSave then
+    if self.PendingSave or self.Dirty then
         local saved, reason = self:SaveConfig()
         if not saved then return false, "pending save failed: " .. tostring(reason) end
     end
@@ -3757,9 +3868,9 @@ function Extras.KeybindList(library, options)
 
     function handle:_ScheduleRefresh()
         self.Scope:Clean("keybind-refresh")
-        if self.Destroyed or not root.Visible or not visible(library) or not library.Runtime then return end
+        if self.Destroyed or not self.Enabled or not visible(library) or not library.Runtime then return end
         local ticket = library.Runtime:Delay(self.PollInterval, function()
-            if self.Destroyed or not root.Visible or not visible(library) then return end
+            if self.Destroyed or not self.Enabled or not visible(library) then return end
             self:Refresh(false)
             self:_ScheduleRefresh()
         end)
@@ -4303,18 +4414,50 @@ function Extras.Viewport(library, parent, options)
 
     function handle:Fit()
         if self.Destroyed then return false, "viewport preview is destroyed" end
-        local center, size = Vector3.new(0, 0, 0), Vector3.new(4, 4, 4)
+        local minimum, maximum
+        local function include(center, size)
+            if typeof(center) ~= "Vector3" or typeof(size) ~= "Vector3" then return end
+            local half = size * 0.5
+            local lower, upper = center - half, center + half
+            if minimum then
+                minimum = Vector3.new(math.min(minimum.X, lower.X), math.min(minimum.Y, lower.Y), math.min(minimum.Z, lower.Z))
+                maximum = Vector3.new(math.max(maximum.X, upper.X), math.max(maximum.Y, upper.Y), math.max(maximum.Z, upper.Z))
+            else
+                minimum, maximum = lower, upper
+            end
+        end
+        local function includePart(part)
+            local center = getProperty(part, "Position")
+            if typeof(center) ~= "Vector3" then
+                local cframe = getProperty(part, "CFrame")
+                center = typeof(cframe) == "CFrame" and cframe.Position or nil
+            end
+            include(center, getProperty(part, "Size"))
+        end
         if self.Model then
             local ok, cframe, bounds = pcall(function() return self.Model:GetBoundingBox() end)
             if ok and typeof(cframe) == "CFrame" and typeof(bounds) == "Vector3" then
-                center, size = cframe.Position, bounds
+                include(cframe.Position, bounds)
+            else
+                local descendants = self.Model:GetDescendants()
+                for _, descendant in ipairs(descendants) do if isA(descendant, "BasePart") then includePart(descendant) end end
             end
         end
-        local fieldOfView = clampNumber(getProperty(camera, "FieldOfView"), 70, 20, 110)
+        for _, primitive in ipairs(self.Primitives) do
+            if primitive.Parent and isA(primitive, "BasePart") then includePart(primitive) end
+        end
+        local center, size = Vector3.new(0, 0, 0), Vector3.new(4, 4, 4)
+        if minimum then
+            center = (minimum + maximum) * 0.5
+            size = maximum - minimum
+        end
+        local targetCamera = getProperty(frame, "CurrentCamera")
+        if not isA(targetCamera, "Camera") then targetCamera = camera end
+        local fieldOfView = clampNumber(getProperty(targetCamera, "FieldOfView"), 70, 20, 110)
         local radius = math.max(2, math.max(size.X, size.Y, size.Z) * 0.65)
         local distance = radius / math.tan(math.rad(fieldOfView * 0.5)) * 1.5
         local position = center + Vector3.new(distance, distance * 0.55, distance)
-        local ok, detail = pcall(function() camera.CFrame = CFrame.new(position, center) end)
+        local ok, detail = pcall(function() targetCamera.CFrame = CFrame.new(position, center) end)
         return ok, ok and nil or tostring(detail)
     end
 
@@ -4786,13 +4929,12 @@ function Input.Normalize(self, value)
         return value
     end
     local userInputType = value.UserInputType
-    local category, name = enumDetails(userInputType)
-    if category == "UserInputType" and name == "Keyboard" then
-        if enumDetails(value.KeyCode) ~= nil then
-            return value.KeyCode
-        end
-    end
+    local category = enumDetails(userInputType)
     if category == "UserInputType" then
+        local keyCode = value.KeyCode
+        if isBindable(keyCode) then
+            return keyCode
+        end
         return userInputType
     end
     if enumDetails(value.KeyCode) ~= nil then
@@ -4954,6 +5096,36 @@ function Input:Matches(input, binding)
         end
     end
     return true
+end
+
+function Input:_bindingHeld(binding)
+    local key, modifiers = bindingParts(binding)
+    if key == nil or not self:_isHeld(key) then
+        return false
+    end
+    for _, modifier in ipairs(modifiers) do
+        if not self:_isHeld(modifier) then
+            return false
+        end
+    end
+    return true
+end
+
+function Input:_bindingIncludes(input, binding)
+    local key, modifiers = bindingParts(binding)
+    local normalized = self:Normalize(input)
+    if key == nil or normalized == nil then
+        return false
+    end
+    if normalized == key then
+        return true
+    end
+    for _, modifier in ipairs(modifiers) do
+        if normalized == modifier then
+            return true
+        end
+    end
+    return false
 end
 
 function Input:_primaryMatches(input, binding)
@@ -5144,7 +5316,6 @@ end
 
 function Input:Capture(callback, blacklist, options)
     options = options or {}
-    self:CancelCapture("Replaced")
     local capture = {
         Callback = callback,
         Blacklist = blacklist or {},
@@ -5152,6 +5323,7 @@ function Input:Capture(callback, blacklist, options)
         Previous = options.Previous,
         Active = not self.Destroyed,
     }
+    local previous = self.Capturing
     if capture.Active then
         self.Capturing = capture
         local timeout = tonumber(options.Timeout) or 8
@@ -5159,6 +5331,9 @@ function Input:Capture(callback, blacklist, options)
             capture.Timeout = self:_delay(timeout, function()
                 self:_finishCapture(capture, true, nil, nil, "Timeout")
             end, capture)
+        end
+        if previous ~= nil then
+            self:_finishCapture(previous, true, nil, nil, "Replaced")
         end
     end
     local selfDispatcher = self
@@ -5220,19 +5395,7 @@ function Input:_handleCaptureBegan(input)
 end
 
 function Input:_sameTouch(drag, input)
-    if input == drag.Input then
-        return true
-    end
-    if type(input) ~= "table" then
-        return false
-    end
-    if drag.TouchId ~= nil and rawget(input, "TouchId") ~= nil then
-        return drag.TouchId == rawget(input, "TouchId")
-    end
-    if drag.PointerId ~= nil and rawget(input, "PointerId") ~= nil then
-        return drag.PointerId == rawget(input, "PointerId")
-    end
-    return false
+    return input == drag.Input
 end
 
 function Input:_matchesDragMove(drag, input)
@@ -5281,8 +5444,6 @@ function Input:Drag(owner, initialInput, onMove, onEnd)
         Owner = owner,
         Input = initialInput,
         InputType = initialInput and initialInput.UserInputType,
-        TouchId = type(initialInput) == "table" and rawget(initialInput, "TouchId") or nil,
-        PointerId = type(initialInput) == "table" and rawget(initialInput, "PointerId") or nil,
         IsTouch = name == "Touch",
         OnMove = onMove,
         OnEnd = onEnd,
@@ -5333,19 +5494,19 @@ function Input:_handleBegan(input, processed)
         table.insert(records, record)
     end
     for _, record in ipairs(records) do
-        if record.Active and record.Binding ~= nil and (not suppressed or record.Metadata.AllowProcessed == true) and self:Matches(input, record.Binding) then
-            if record.Mode == "Press" then
-                self:_queue(record, "Callback", input, processed, "Began", true)
-            elseif record.Mode == "Hold" then
-                if not record.Down then
+        if record.Active and record.Binding ~= nil and (not suppressed or record.Metadata.AllowProcessed == true) then
+            if record.Mode == "Hold" then
+                if not record.Down and self:_bindingIncludes(input, record.Binding) and self:_bindingHeld(record.Binding) then
                     record.Down = true
                     record.ActiveState = true
                     record.LastInput = input
                     record.LastProcessed = processed
                     self:_queue(record, "Callback", input, processed, "Began", true)
                 end
-            elseif record.Mode == "Toggle" then
-                if not record.Down then
+            elseif self:Matches(input, record.Binding) then
+                if record.Mode == "Press" then
+                    self:_queue(record, "Callback", input, processed, "Began", true)
+                elseif record.Mode == "Toggle" and not record.Down then
                     record.Down = true
                     record.ActiveState = not record.ActiveState
                     self:_queue(record, "Callback", input, processed, "Began", record.ActiveState)
@@ -5365,12 +5526,23 @@ function Input:_handleEnded(input, processed)
         table.insert(records, record)
     end
     for _, record in ipairs(records) do
-        if record.Active and self:_primaryMatches(input, record.Binding) then
-            if record.Mode == "Hold" and record.ActiveState then
-                self:_stopHold(record, input, processed)
-            elseif record.Mode == "Toggle" then
-                record.Down = false
+        if record.Active and record.Mode == "Hold" and record.ActiveState then
+            local shouldRelease = self:_primaryMatches(input, record.Binding)
+            if not shouldRelease then
+                local _, modifiers = bindingParts(record.Binding)
+                local released = self:Normalize(input)
+                for _, modifier in ipairs(modifiers) do
+                    if modifier == released then
+                        shouldRelease = true
+                        break
+                    end
+                end
             end
+            if shouldRelease then
+                self:_stopHold(record, input, processed)
+            end
+        elseif record.Active and record.Mode == "Toggle" and self:_primaryMatches(input, record.Binding) then
+            record.Down = false
         end
     end
     self:_setHeld(input, false)
@@ -5456,10 +5628,10 @@ function Input:Destroy()
     if self.Destroyed then
         return
     end
+    self.Destroyed = true
     self:_releaseHolds(nil, true)
     self:CancelCapture("Destroyed")
     self:CancelDrag()
-    self.Destroyed = true
     for _, connection in ipairs(self.Connections) do
         release(connection)
     end
@@ -5749,6 +5921,11 @@ function Ownership:Give(item, key)
         self.Replacing[key] = nil
         if self.Destroyed then self:_release(item); return item end
     end
+    local reentrant = self.ByItem[item]
+    if reentrant then
+        if key == nil or reentrant.Key == key then return item end
+        self:Remove(item)
+    end
     local record = {Item = item, Key = key}
     self.Items[#self.Items + 1] = record
     self.ByItem[item] = record
@@ -5853,6 +6030,11 @@ function Popup:_refresh(record)
         scale.Scale = record.BaseScale * (record.Closing and 0.98 or 1)
     end
     self:_position(record)
+    local target = record.CenterTarget
+    if record.Backdrop and target and target.Parent then
+        record.Backdrop.Position = UDim2.fromOffset(target.AbsolutePosition.X - self.Library.PopupLayer.AbsolutePosition.X, target.AbsolutePosition.Y - self.Library.PopupLayer.AbsolutePosition.Y)
+        record.Backdrop.Size = UDim2.fromOffset(target.AbsoluteSize.X, target.AbsoluteSize.Y)
+    end
 end
 
 function Popup:_position(record)
@@ -5877,7 +6059,7 @@ function Popup:_position(record)
 end
 
 function Popup:Open(owner, anchor, size, builder, options)
-    if self.Destroyed then
+    if self.Destroyed or (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed)) then
         return nil
     end
     self:Close(true)
@@ -5925,6 +6107,7 @@ function Popup:Open(owner, anchor, size, builder, options)
             return
         end
         notifyClosing()
+        if self.Destroyed then return end
         self.Destroyed = true
         self.Opened = false
         if manager.Active == self then
@@ -6339,13 +6522,16 @@ return function(library, tab)
     controls.Delete = profiles:Button({Name = "Delete selected", Text = "Delete...", Callback = function()
         local selected = controls.Profiles:Get()
         confirm("Delete profile '" .. selected .. "'?", function()
-            if library.PendingSave then library.PendingSave:Cancel(); library.PendingSave = nil end
+            local active = library.Config.Profile
+            if string.lower(active) == string.lower(selected) then
+                report(false, "Load another profile before deleting the active profile")
+                return
+            end
             local ok = library.Config:Delete(selected)
             if ok and library.Config:GetAutoload() == selected then
                 local cleared, reason = library:ClearAutoload()
                 if not cleared then report(false, "Profile deleted, but the startup marker could not be cleared: " .. tostring(reason)); return end
             end
-            if ok and library.Config.Profile == selected then library.Config.Profile = "default" end
             report(ok, ok and ("Deleted " .. selected) or "Profile deletion was not verified")
         end)
     end})
@@ -6389,7 +6575,8 @@ return function(library, tab)
     controls.MenuKey = input:Keybind({Name = "Menu key", Default = library.ToggleKey, NoConfig = true})
     controls.MenuKey:OnChanged(function() library:SetToggleKey(controls.MenuKey:GetBinding()) end)
     controls.Speed = input:Slider({Name = "Motion speed", Min = 0.25, Max = 3, Step = 0.05, Decimals = 2, Default = library.Flags.AnimationSpeed, NoConfig = true, Callback = function(value) library:SetStyle({AnimationSpeed = value}) end})
-    controls.ReducedMotion = input:Toggle({Name = "Reduced motion", Default = library.Flags.DisableAnimations, NoConfig = true, Callback = function(value) library:SetStyle({DisableAnimations = value}) end})
+    controls.RespectReducedMotion = input:Toggle({Name = "Respect Roblox reduced motion", Default = library.Flags.RespectReducedMotion ~= false, NoConfig = true, Callback = function(value) library:SetStyle({RespectReducedMotion = value}) end})
+    controls.ReducedMotion = input:Toggle({Name = "Reduced motion", Default = library.ManualDisableAnimations == true, NoConfig = true, Callback = function(value) library:SetStyle({DisableAnimations = value}) end})
     input:Button({Name = "Find any control", Text = "Search...", Callback = function() library:OpenCommandPalette() end})
     local diagnostics = tab:Section({Name = "Diagnostics"})
     controls.Diagnostics = diagnostics:Label({Name = "Resources", Text = "Resource counters", Height = 60})
@@ -6406,6 +6593,9 @@ return function(library, tab)
     if tab.Tab then visibility[#visibility + 1] = tab.Tab.Page end
     for _, instance in ipairs(visibility) do scope:Give(instance:GetPropertyChangedSignal("Visible"):Connect(updateDiagnostics)) end
     updateDiagnostics()
+    scope:Give(library.Signals.ToggleKeyChanged:Connect(function(binding)
+        controls.MenuKey:SetKeybind(binding, true)
+    end))
     scope:Give(library.Theme.Changed:Connect(function()
         controls.Preset:Set(library.Theme.Preset, true)
         controls.Accent:Set(library.Theme:Get("Accent"), true)
@@ -6419,7 +6609,8 @@ return function(library, tab)
         controls.Scale:Set(library.Style.Scale, true)
         controls.Transparency:Set(library.Style.BackgroundTransparency or 0, true)
         controls.Speed:Set(library.Flags.AnimationSpeed, true)
-        controls.ReducedMotion:Set(library.Flags.DisableAnimations, true)
+        controls.RespectReducedMotion:Set(library.Flags.RespectReducedMotion ~= false, true)
+        controls.ReducedMotion:Set(library.ManualDisableAnimations == true, true)
     end))
     return controls
 end
@@ -6579,6 +6770,7 @@ function Theme:Set(name, value, instant)
         elseif binding.Role == name then
             local nextValue = binding.Override or value
             if instant then
+                self.Animation:Cancel(binding.Instance, binding.Property)
                 binding.Instance[binding.Property] = nextValue
             else
                 self.Animation:Tween(binding.Instance, 0.14, {[binding.Property] = nextValue})
@@ -6605,7 +6797,9 @@ function Theme:Import(values, instant)
         if not binding.Instance.Parent then binding:Disconnect()
         elseif changed[binding.Role] then
             local value = binding.Override or changed[binding.Role]
-            if instant then binding.Instance[binding.Property] = value
+            if instant then
+                self.Animation:Cancel(binding.Instance, binding.Property)
+                binding.Instance[binding.Property] = value
             else self.Animation:Tween(binding.Instance, 0.14, {[binding.Property] = value}) end
         end
     end
@@ -6744,9 +6938,8 @@ function Toast:Push(options)
     if options.Position == "TopRight" or options.Position == "TopCenter" or options.Position == "BottomRight" then self.Position = options.Position end
     local width = math.min(320, math.max(120, (library.Layer.AbsoluteSize.X - 32) / library.Style.Scale))
     local text = tostring(options.Text or "")
-    local lines = 0
-    for line in (text .. "\n"):gmatch("(.-)\n") do lines += math.max(1, math.ceil(library.Layout:Measure(line, 12) / math.max(1, width - 32))) end
-    local height = 52 + lines * 17
+    local bodyHeight = math.max(17, math.ceil(library.Layout:MeasureWrapped(text, math.max(1, width - 32), 12).Y))
+    local height = 52 + bodyHeight
     local scope = Ownership.new()
     local root = Util.Create("Frame", {Name = "Toast", BackgroundColor3 = library.Theme:Get("Black"), Size = UDim2.fromOffset(width, height), Position = UDim2.fromOffset(library.Layer.AbsoluteSize.X + width + 16, library.Layer.AbsoluteSize.Y - 16)}, library.NotificationLayer)
     library.Theme:Bind(root, "Black", "BackgroundColor3")
@@ -6760,7 +6953,7 @@ function Toast:Push(options)
     local title = library.Layout:Text(root, options.Title or options.Type or "Notification", {Role = "TextStrong", Size = 13, Weight = Enum.FontWeight.SemiBold})
     title.Position = UDim2.fromOffset(44, 12); title.Size = UDim2.new(1, -86, 0, 18)
     local body = library.Layout:Text(root, text, {Role = "Text", Size = 12, Wrap = true})
-    body.Position = UDim2.fromOffset(16, 36); body.Size = UDim2.new(1, -32, 0, lines * 17)
+    body.Position = UDim2.fromOffset(16, 36); body.Size = UDim2.new(1, -32, 0, bodyHeight)
     body.TextYAlignment = Enum.TextYAlignment.Top
     local close = library.Layout:Text(root, "×", {Class = "TextButton", Name = "Dismiss", Size = 15, Align = Enum.TextXAlignment.Center})
     close.BackgroundTransparency = 0
@@ -7217,7 +7410,8 @@ end
 local BINDING_MODES = {Toggle = true, Hold = true, Always = true, Disabled = true}
 
 local function parseToggleBinding(library, value)
-    local mode = type(value) == "table" and value.Mode or "Toggle"
+    local mode = "Toggle"
+    if type(value) == "table" and rawget(value, "Mode") ~= nil then mode = value.Mode end
     if not BINDING_MODES[mode] then return nil, nil, "invalid keybind mode" end
     if value == "None" then return nil, mode end
     if type(value) == "table" and value.Key == "None" then
@@ -7238,21 +7432,21 @@ local function bindable(self, options)
     function self:GetBinding() return Util.Copy(self.Binding) end
     function self:BindingSpec() return bindingSpec(self) end
     function self:GetMode() return self.BindingMode end
-    function self:_ReleaseBinding(force)
+    function self:_ReleaseBinding(force, silent)
         local handle = self.BindingConnection
         local mode = handle and handle.Record.Mode
         local release = mode == "Hold" or (mode == "Always" and (force or self.BindingMode ~= "Always"))
         if release and (self.Active or handle:GetState()) then
             self.Active = false
-            if self.Kind == "Toggle" then self:Set(false)
-            else
+            if self.Kind == "Toggle" then self:Set(false, silent)
+            elseif not silent then
                 self.Activated:Fire(false, self)
                 Util.Safe(self.ActivationCallback, false, self)
             end
         end
     end
-    function self:_BindInput()
-        self:_ReleaseBinding(false)
+    function self:_BindInput(silent)
+        self:_ReleaseBinding(false, silent)
         self.Scope:Clean("binding")
         self.BindingConnection = nil
         self.Active = false
@@ -7284,7 +7478,7 @@ local function bindable(self, options)
         local parsed = self.Library.Input:Parse(value)
         if value ~= nil and value ~= "None" and not parsed then return false, "invalid keybind" end
         self.Binding = parsed
-        self:_BindInput()
+        self:_BindInput(silent)
         if self.Kind == "Keybind" then self:_emit(self.Library.Input:Label(parsed), silent)
         else self:_emit(self.Value, silent) end
         if self.Render then self:Render() end
@@ -7293,7 +7487,7 @@ local function bindable(self, options)
     function self:SetMode(mode, silent)
         if mode ~= "Toggle" and mode ~= "Hold" and mode ~= "Always" and mode ~= "Disabled" then return false, "invalid mode" end
         self.BindingMode = mode
-        self:_BindInput()
+        self:_BindInput(silent)
         self:_emit(self.Value, silent)
         if self.Render then self:Render() end
         return true
@@ -7360,7 +7554,7 @@ function Widgets.Toggle(context, options)
                 if bindingDetail then return false, bindingDetail end
                 self.BindingMode = mode
                 self.Binding = binding
-                self:_BindInput()
+                self:_BindInput(silent)
             end
             normalized = normalized.Value
         end
@@ -7368,7 +7562,7 @@ function Widgets.Toggle(context, options)
         return true
     end
     function self:Serialize()
-        if self.Binding then return {Value = self.BindingMode ~= "Hold" and self.Value or false, Binding = self:BindingSpec()} end
+        if self.Binding or self.BindingMode ~= "Toggle" then return {Value = self.BindingMode ~= "Hold" and self.Value or false, Binding = self:BindingSpec()} end
         return self.Value
     end
     self:Set(self:_Initial(options.Default == true), true)
@@ -7437,6 +7631,10 @@ function Widgets.Button(context, options)
     end
     function self:_CompleteHold(hold)
         if self.Hold ~= hold or hold.Activated then return false end
+        if hold.Pointer and not self:_CanInteract(button, hold.Point, false) then
+            self:_CancelHold()
+            return false
+        end
         hold.Activated = true
         self.Scope:Clean("hold-progress")
         self:_SetHoldProgress(1)
@@ -7445,7 +7643,7 @@ function Widgets.Button(context, options)
     function self:_BeginHold(input)
         if not self.Enabled or self.Destroyed or holdDuration == nil then return false end
         self:_CancelHold()
-        local hold = {Elapsed = 0, StartedAt = os.clock(), Activated = false}
+        local hold = {Elapsed = 0, StartedAt = os.clock(), Activated = false, Pointer = input ~= nil, Point = position(input)}
         self.Hold = hold
         self:_SetHoldProgress(0)
         if holdDuration > 0 then
@@ -7458,14 +7656,19 @@ function Widgets.Button(context, options)
         end
         if input then
             self.Library.Input:Drag(self, input, function(point)
-                if not point or not Util.Contains(button, point) then self:_CancelHold() end
+                if self.Hold ~= hold then return end
+                local allowed = point and Util.Contains(button, point) and self:_CanInteract(button, point, false)
+                if self.Hold ~= hold then return end
+                if not allowed then self:_CancelHold()
+                else hold.Point = point end
             end, function(point, _, cancelled)
-                local active = self.Hold
-                if not active then return end
+                if self.Hold ~= hold then return end
+                local active = hold
                 if cancelled or not point or not Util.Contains(button, point) then
                     self:_CancelHold()
                     return
                 end
+                active.Point = point
                 if holdDuration == 0 then
                     self:_CompleteHold(active)
                 else
@@ -7594,7 +7797,8 @@ function Widgets.Dropdown(context, options)
     function self:Render()
         local values = {}
         if self.Multi then for _, value in ipairs(self.Value or {}) do values[#values + 1] = tostring(value) end end
-        selector.Text = (self.Multi and (#values > 0 and table.concat(values, ", ") or "None") or tostring(self.Value or "None")) .. "  ▾"
+        local selected = self.Multi and (#values > 0 and table.concat(values, ", ") or "None") or self.Value
+        selector.Text = (selected == nil and "None" or tostring(selected)) .. "  ▾"
     end
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
@@ -7669,7 +7873,9 @@ function Widgets.Dropdown(context, options)
         local pointer = pressing(input) and position(input) or nil
         if self:_CanInteract(selector, pointer, pointer ~= nil) then self:Open() end
     end))
-    self:Set(self:_Initial(self.Multi and (options.Default or {}) or options.Default or self.Options[1]), true)
+    local initial = options.Default
+    if initial == nil then initial = self.Multi and {} or self.Options[1] end
+    self:Set(self:_Initial(initial), true)
     return self
 end
 
@@ -7718,6 +7924,7 @@ function Widgets.ColorPicker(context, options)
     self.Adapter = self.Library.Adapter or self.Library.Native
     self.ControlWidth = 104
     self.Hue = 0
+    self.Saturation = 0
     self._CancelPointer = function()
         self.Library.Input:CancelDrag(self)
     end
@@ -7730,8 +7937,11 @@ function Widgets.ColorPicker(context, options)
 
     function self:_HSV()
         local hue, saturation, value = self:GetColor():ToHSV()
-        if saturation > 0.0001 then self.Hue = hue end
-        return self.Hue or hue or 0, saturation, value
+        if value > 0.0001 then
+            self.Hue = hue
+            self.Saturation = saturation
+        end
+        return self.Hue or hue or 0, self.Saturation or saturation or 0, value
     end
 
     function self:SetHSV(hue, saturation, value, alpha, silent)
@@ -7745,6 +7955,7 @@ function Widgets.ColorPicker(context, options)
         value = Util.Clamp(value, 0, 1)
         alpha = Util.Clamp(alpha, 0, 1)
         self.Hue = hue
+        self.Saturation = saturation
         local color = Color3.fromHSV(hue, saturation, value)
         return self:Set({R = color.R, G = color.G, B = color.B, A = alpha}, silent)
     end
@@ -7783,8 +7994,11 @@ function Widgets.ColorPicker(context, options)
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
         if detail then return false, detail end
-        local hue, saturation = Color3.new(normalized.R, normalized.G, normalized.B):ToHSV()
-        if saturation > 0.0001 then self.Hue = hue end
+        local hue, saturation, value = Color3.new(normalized.R, normalized.G, normalized.B):ToHSV()
+        if value > 0.0001 then
+            self.Hue = hue
+            self.Saturation = saturation
+        end
         self:_emit(normalized, silent)
         self:Render()
         return true
@@ -7877,7 +8091,8 @@ function Widgets.ColorPicker(context, options)
 
             local function refreshSize()
                 entries.Visible = self.PreciseExpanded == true
-                status.Visible = not entries.Visible
+                status.Visible = true
+                status.Position = UDim2.fromOffset(0, entries.Visible and 340 or 264)
                 precise.Text = entries.Visible and "Hide precise entry" or "Precise entry"
                 popup:Resize(Vector2.new(272, entries.Visible and 376 or 304))
             end
@@ -7996,18 +8211,31 @@ function Widgets.Keybind(context, options)
         button.TextColor3 = self.Library.Theme:Get(self.Active and "TextStrong" or "Text")
     end
     function self:Validate(value)
-        if value == nil or value == "None" then return {Key = "None", Mode = "Toggle"} end
+        local mode = self.BindingMode
+        if type(value) == "table" and rawget(value, "Mode") ~= nil then mode = value.Mode end
+        if not BINDING_MODES[mode] then return nil, "invalid keybind mode" end
+        if value == nil or value == "None" then return {Key = "None", Modifiers = {}, Mode = mode} end
+        if type(value) == "table" and value.Key == "None" then
+            local modifiers = value.Modifiers
+            if modifiers ~= nil and (type(modifiers) ~= "table" or next(modifiers) ~= nil) then return nil, "invalid keybind" end
+            return {Key = "None", Modifiers = {}, Mode = mode}
+        end
         local parsed = self.Library.Input:Parse(value)
-        local mode = type(value) == "table" and value.Mode or self.BindingMode
-        if not parsed and not (type(value) == "table" and value.Key == "None") then return nil, "invalid keybind" end
-        if mode ~= "Toggle" and mode ~= "Hold" and mode ~= "Always" and mode ~= "Disabled" then return nil, "invalid keybind mode" end
-        return value
+        if not parsed then return nil, "invalid keybind" end
+        local key, modifiers = parsed, {}
+        if type(parsed) == "table" then
+            key = parsed.Key
+            modifiers = Util.Copy(parsed.Modifiers)
+        end
+        return {Key = key, Modifiers = modifiers, Mode = mode}
     end
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
         if detail then return false, detail end
-        if type(normalized) == "table" and normalized.Mode then self.BindingMode = normalized.Mode end
-        return self:SetKeybind(type(normalized) == "table" and normalized.Key == "None" and nil or normalized, silent)
+        local binding
+        if normalized.Key ~= "None" then binding = {Key = normalized.Key, Modifiers = normalized.Modifiers} end
+        self.BindingMode = normalized.Mode
+        return self:SetKeybind(binding, silent)
     end
     function self:Get() return self.Library.Input:Label(self.Binding) end
     function self:Serialize() return self:BindingSpec() end
@@ -8251,19 +8479,119 @@ function Section:SetCollapsed(collapsed)
     self:Refresh()
 end
 
+function Section:_addCustom(constructor, options)
+    local library = self.Library
+    local container = self.Columns[1]
+    local attempt = Ownership.new(nil, function(detail) library:_Error(detail) end)
+    local loaded = Util.Copy(library.Loaded)
+    local roots = {}
+    for _, child in ipairs(container:GetChildren()) do roots[child] = true end
+    local descendants = {}
+    for _, child in ipairs(library.Layer:GetDescendants()) do descendants[child] = true end
+    local sectionContext = setmetatable({Scope = attempt}, {__index = function(_, name)
+        local value = self[name]
+        if type(value) == "function" then return function(_, ...) return value(self, ...) end end
+        return value
+    end})
+    local created
+    local ok, result = xpcall(function()
+        local handle = constructor({Library = library, Container = container, Section = sectionContext, Scope = attempt}, options)
+        if self.Destroyed or attempt.Destroyed then error("section was destroyed during widget construction", 0) end
+        created = handle
+        if type(handle) == "table" and typeof(handle.Root) == "Instance" then attempt:Give(handle.Root, "root") end
+        assert(type(handle) == "table", "widget factory must return a handle")
+        assert(typeof(handle.Root) == "Instance" and handle.Root:IsA("GuiObject"), "widget handle requires a GUI Root")
+        assert(type(handle.Refresh) == "function" and type(handle.Destroy) == "function", "widget handle requires Refresh and Destroy methods")
+        handle.Section = self
+        handle.Column = options.Column and math.floor(Util.Clamp(Util.Finite(options.Column, 1), 1, self.RequestedColumns))
+        handle.Library = library
+        local destroy, root, disposed = handle.Destroy, handle.Root, false
+        local section, scope = self, attempt
+        function handle:Destroy()
+            if disposed then return end
+            disposed = true
+            section.Scope:Remove(self)
+            Util.Remove(section.Widgets, self)
+            library:_UnregisterWidget(self)
+            library.Animation:CancelTree(root)
+            library.Theme:UnbindTree(root)
+            library.Layout:UnbindTree(root)
+            local completed, detail = xpcall(function() destroy(self) end, debug.traceback)
+            self.Destroyed = true
+            library:_DisposeTree(root)
+            scope:Remove(root)
+            scope:Destroy()
+            if not section.Destroyed then section:Refresh() end
+            if not completed then library:_Error(detail) end
+        end
+        attempt:Give(handle, "handle")
+        self.Scope:Give(handle)
+        attempt:Remove(handle)
+        library:_RegisterWidget(handle)
+        self.Widgets[#self.Widgets + 1] = handle
+        self:Refresh(true)
+        return handle
+    end, debug.traceback)
+    if not ok then
+        local owned = created and self.Scope.ByItem[created] ~= nil
+        if owned then
+            self.Scope:Clean(created)
+        else
+            local rollbackRoots, seen = {}, {}
+            local function add(root)
+                if typeof(root) == "Instance" and not seen[root] then
+                    seen[root] = true
+                    rollbackRoots[#rollbackRoots + 1] = root
+                end
+            end
+            if type(created) == "table" then add(created.Root) end
+            for _, record in ipairs(attempt.Items) do add(record.Item) end
+            for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
+            local retained = {}
+            local function retain(root)
+                if typeof(root) == "Instance" then retained[root] = true end
+            end
+            for _, window in ipairs(library.Windows or {}) do
+                retain(window.Root)
+                retain(window.RestoreHandle)
+            end
+            for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
+            for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
+                retain(record.Root)
+                retain(record.Backdrop)
+            end
+            for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
+            for _, child in ipairs(library.Layer:GetDescendants()) do
+                if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
+            end
+            for _, root in ipairs(rollbackRoots) do
+                library.Animation:CancelTree(root)
+                library.Theme:UnbindTree(root)
+                library.Layout:UnbindTree(root)
+            end
+            for _, root in ipairs(rollbackRoots) do
+                library:_DisposeTree(root)
+                attempt:Remove(root)
+            end
+            attempt:Destroy()
+        end
+        library.Loaded = loaded
+        self.Reflowing = false
+        local refreshed, detail = pcall(self.Refresh, self)
+        if not refreshed then self.Reflowing = false; library:_Error(detail) end
+        error(result, 0)
+    end
+    return result
+end
+
 function Section:_add(factory, options)
     options = Util.Copy(options or {})
     options.Name = options.Name or options.Text or factory
     local constructor = self.Library.RegisteredWidgets[factory] or Widgets[factory]
     assert(constructor, "unknown Poncho widget: " .. tostring(factory))
+    if constructor ~= Widgets[factory] then return self:_addCustom(constructor, options) end
     local owned, roots, indexed = {}, {}, {}
     local loaded = Util.Copy(self.Library.Loaded)
-    local boundary = constructor ~= Widgets[factory] and self.Library.Layer
-    local descendants
-    if boundary then
-        descendants = {}
-        for _, child in ipairs(boundary:GetDescendants()) do descendants[child] = true end
-    end
     for _, widget in ipairs(self.Library.Widgets) do indexed[widget] = true end
     for _, record in ipairs(self.Scope.Items) do owned[record.Item] = true end
     for _, column in ipairs(self.Columns) do
@@ -8277,25 +8605,6 @@ function Section:_add(factory, options)
         result.Section = self
         result.Column = options.Column and math.floor(Util.Clamp(Util.Finite(options.Column, 1), 1, self.RequestedColumns))
         result.Library = self.Library
-        if constructor ~= Widgets[factory] then
-            local destroy, root, disposed = result.Destroy, result.Root, false
-            local section, library = self, self.Library
-            function result:Destroy()
-                if disposed then return end
-                disposed = true
-                section.Scope:Remove(self)
-                Util.Remove(section.Widgets, self)
-                library:_UnregisterWidget(self)
-                library.Animation:CancelTree(root)
-                library.Theme:UnbindTree(root)
-                library.Layout:UnbindTree(root)
-                local completed, detail = xpcall(function() destroy(self) end, debug.traceback)
-                self.Destroyed = true
-                library:_DisposeTree(root)
-                if not section.Destroyed then section:Refresh() end
-                if not completed then library:_Error(detail) end
-            end
-        end
         self.Scope:Give(result)
         self.Library:_RegisterWidget(result)
         self.Widgets[#self.Widgets + 1] = result
@@ -8304,17 +8613,9 @@ function Section:_add(factory, options)
     end, debug.traceback)
     if not ok then
         local rollbackRoots = {}
-        if boundary then
-            for _, child in ipairs(boundary:GetDescendants()) do
-                if not descendants[child] and (child.Parent == boundary or descendants[child.Parent]) then
-                    rollbackRoots[#rollbackRoots + 1] = child
-                end
-            end
-        else
-            for _, column in ipairs(self.Columns) do
-                for _, child in ipairs(column:GetChildren()) do
-                    if not roots[child] then rollbackRoots[#rollbackRoots + 1] = child end
-                end
+        for _, column in ipairs(self.Columns) do
+            for _, child in ipairs(column:GetChildren()) do
+                if not roots[child] then rollbackRoots[#rollbackRoots + 1] = child end
             end
         end
         for _, child in ipairs(rollbackRoots) do
@@ -8830,9 +9131,11 @@ function Window:_AvoidOverlap()
     local function place(x, y)
         x = Util.Clamp(x, parentPosition.X + 8, parentPosition.X + math.max(8, viewport.X - current.Width - 8))
         y = Util.Clamp(y, parentPosition.Y + 8, parentPosition.Y + math.max(8, viewport.Y - current.Height - 8))
-        local candidate = {X = x, Y = y, Width = current.Width, Height = current.Height}
+        local offsetX = math.floor(x - parentPosition.X)
+        local offsetY = math.floor(y - parentPosition.Y)
+        local candidate = {X = parentPosition.X + offsetX, Y = parentPosition.Y + offsetY, Width = current.Width, Height = current.Height}
         for _, rect in ipairs(rects) do if overlaps(candidate, rect) then return false end end
-        self.Root.Position = UDim2.fromOffset(math.floor(x - parentPosition.X), math.floor(y - parentPosition.Y))
+        self.Root.Position = UDim2.fromOffset(offsetX, offsetY)
         return true
     end
     for _, rect in ipairs(colliding) do
@@ -9021,7 +9324,24 @@ function Window:RequestClose(force)
     if self.ClosePending then return self.CloseConfirmation end
     if self.ConfirmClose and force ~= true then
         self.ClosePending = true
-        local record = self.Library:Confirm({Owner = self, Title = "Close " .. tostring(self.Title.Text) .. "?", Text = "This will unload the interface and run its teardown handlers.", ConfirmText = "Close script", CancelText = "Keep open", Destructive = true, OnConfirm = function() self:_ApplyClose() end, OnCancel = function()
+        local title, text, confirmText, warning
+        if self.CloseBehavior == "Hide" then
+            title = "Hide " .. tostring(self.Title.Text) .. "?"
+            text = "This will hide the window. You can reopen it later."
+            confirmText = "Hide window"
+            warning = false
+        elseif self.CloseBehavior == "Destroy" then
+            title = "Destroy " .. tostring(self.Title.Text) .. "?"
+            text = "This will destroy the window and release its controls."
+            confirmText = "Destroy window"
+            warning = true
+        else
+            title = "Close " .. tostring(self.Title.Text) .. "?"
+            text = "This will unload the interface and run its teardown handlers."
+            confirmText = "Close script"
+            warning = true
+        end
+        local record = self.Library:Confirm({Owner = self, Title = title, Text = text, ConfirmText = confirmText, CancelText = "Keep open", Warning = warning, Destructive = warning, OnConfirm = function() self:_ApplyClose() end, OnCancel = function()
             self.ClosePending = false
             self.CloseConfirmation = nil
         end})
@@ -9169,7 +9489,6 @@ function Window:SetExpanded(expanded)
     self:SetMinimized(false, true)
     self.Expanded = expanded
     if expanded then
-        self.NormalSize = self.LogicalSize
         local viewport = self.Library.Layer.AbsoluteSize
         self.LogicalSize = Vector2.new(math.min(640, (viewport.X - 24) / self.Scale.Scale), math.min(780, (viewport.Y - 24) / self.Scale.Scale))
     else self.LogicalSize = self.NormalSize end

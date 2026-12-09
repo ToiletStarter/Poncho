@@ -2,8 +2,8 @@ local Roblox = require("@lune/roblox")
 local Task = require("@lune/task")
 
 local Mock = {}
-local nodes = {}
-local nativeNodes = {}
+local nodes = setmetatable({}, {__mode = "k"})
+local nativeNodes = setmetatable({}, {__mode = "k"})
 local events = {InputBegan = true, InputEnded = true, InputChanged = true, Activated = true, MouseEnter = true, MouseLeave = true, MouseButton1Click = true, MouseButton2Click = true, MouseButton1Down = true, MouseButton1Up = true, Focused = true, FocusLost = true, SelectionGained = true, SelectionLost = true, Destroying = true, DescendantAdded = true}
 
 function Mock.signal()
@@ -65,7 +65,7 @@ end
 
 local function wrap(native)
     local node = {}
-    local data = {Native = native, Parent = nil, Children = {}, Events = {}, Properties = {}, Attributes = {}}
+    local data = {Native = native, Parent = nil, Children = {}, Events = {}, Properties = {}, Attributes = {}, References = {}}
     nodes[node] = data
     nativeNodes[native] = node
     local methods = {}
@@ -107,6 +107,7 @@ local function wrap(native)
         for _, child in ipairs(table.clone(data.Children)) do child:Destroy() end
         self.Parent = nil
         native:Destroy()
+        nativeNodes[native] = nil
     end
     return setmetatable(node, {
         __index = function(self, key)
@@ -117,6 +118,7 @@ local function wrap(native)
             if events[key] then data.Events[key] = data.Events[key] or Mock.signal(); return data.Events[key] end
             if key == "TextBounds" then return Roblox.Vector2.new(#native.Text * native.TextSize * 0.5, native.TextSize) end
             if key == "TextFits" then return true end
+            if data.References[key] ~= nil then return data.References[key] end
             local value = native[key]
             return nativeNodes[value] or value
         end,
@@ -126,13 +128,35 @@ local function wrap(native)
                 data.Parent = value
                 if value then nodes[value].Children[#nodes[value].Children + 1] = self end
                 native.Parent = value and nodes[value].Native or nil
-            else native[key] = nodes[value] and nodes[value].Native or value end
+                if value then
+                    local added = {self}
+                    for _, descendant in ipairs(self:GetDescendants()) do added[#added + 1] = descendant end
+                    local ancestor = value
+                    while ancestor do
+                        local ancestorData = nodes[ancestor]
+                        if not ancestorData then break end
+                        local signal = ancestorData.Events.DescendantAdded
+                        if signal then for _, descendant in ipairs(added) do signal:Fire(descendant) end end
+                        ancestor = ancestorData.Parent
+                    end
+                end
+            else
+                native[key] = nodes[value] and nodes[value].Native or value
+                if key == "CurrentCamera" then data.References[key] = value end
+            end
             if data.Properties[key] then data.Properties[key]:Fire() end
         end,
     })
 end
 
 function Mock.instance(className) return wrap(Roblox.Instance.new(className)) end
+
+function Mock.registryCounts()
+    local wrapperCount, nativeCount = 0, 0
+    for _ in pairs(nodes) do wrapperCount += 1 end
+    for _ in pairs(nativeNodes) do nativeCount += 1 end
+    return {Wrappers = wrapperCount, Native = nativeCount}
+end
 
 local noKeyCode
 for _, key in ipairs(Roblox.Enum.KeyCode:GetEnumItems()) do if key.Value == 0 then noKeyCode = key; break end end

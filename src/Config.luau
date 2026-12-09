@@ -479,12 +479,13 @@ function Config:Save(values, profile)
     if values == nil then
         values = self.Values
     end
-    local validValues, valueDetail = validateConfigTable(values, "config values")
+    local valueSnapshot = clone(values)
+    local metadataSnapshot = clone(self.Metadata or {})
+    local validValues, valueDetail = validateConfigTable(valueSnapshot, "config values")
     if not validValues then
         return fail(self, valueDetail)
     end
-    local metadata = self.Metadata or {}
-    local validMetadata, metadataDetail = validateConfigTable(metadata, "metadata")
+    local validMetadata, metadataDetail = validateConfigTable(metadataSnapshot, "metadata")
     if not validMetadata then
         return fail(self, metadataDetail)
     end
@@ -498,19 +499,26 @@ function Config:Save(values, profile)
     end
     local payload = self:Encode({
         SchemaVersion = 2,
-        Values = values,
-        Metadata = metadata,
+        Values = valueSnapshot,
+        Metadata = metadataSnapshot,
     })
     if not payload then
         return false, self.LastError
     end
+    self.SaveLocks = self.SaveLocks or {}
+    local lock = string.lower(target)
+    if self.SaveLocks[lock] then
+        return fail(self, "save already in progress")
+    end
+    self.SaveLocks[lock] = true
     local written, detail = self:_WriteVerified(path, payload, "config write not verified")
+    self.SaveLocks[lock] = nil
     if not written then
         return false, detail
     end
     self.Profile = target
-    self.Values = clone(values)
-    self.Metadata = clone(metadata)
+    self.Values = clone(valueSnapshot)
+    self.Metadata = clone(metadataSnapshot)
     self.LastMigration = nil
     clearError(self)
     return true, path
@@ -792,6 +800,9 @@ function Config:Duplicate(source, destination)
     local destinationPath = self:Path(destinationProfile)
     if not sourcePath or not destinationPath then
         return false, self.LastError
+    end
+    if fileExists(self, destinationPath) then
+        return fail(self, "destination profile already exists")
     end
     local raw, readable = readRaw(self, sourcePath)
     if not readable then

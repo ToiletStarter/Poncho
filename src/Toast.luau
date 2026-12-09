@@ -39,9 +39,8 @@ function Toast:Push(options)
     if options.Position == "TopRight" or options.Position == "TopCenter" or options.Position == "BottomRight" then self.Position = options.Position end
     local width = math.min(320, math.max(120, (library.Layer.AbsoluteSize.X - 32) / library.Style.Scale))
     local text = tostring(options.Text or "")
-    local lines = 0
-    for line in (text .. "\n"):gmatch("(.-)\n") do lines += math.max(1, math.ceil(library.Layout:Measure(line, 12) / math.max(1, width - 32))) end
-    local height = 52 + lines * 17
+    local bodyHeight = math.max(17, math.ceil(library.Layout:MeasureWrapped(text, math.max(1, width - 32), 12).Y))
+    local height = 52 + bodyHeight
     local scope = Ownership.new()
     local root = Util.Create("Frame", {Name = "Toast", BackgroundColor3 = library.Theme:Get("Black"), Size = UDim2.fromOffset(width, height), Position = UDim2.fromOffset(library.Layer.AbsoluteSize.X + width + 16, library.Layer.AbsoluteSize.Y - 16)}, library.NotificationLayer)
     library.Theme:Bind(root, "Black", "BackgroundColor3")
@@ -55,7 +54,7 @@ function Toast:Push(options)
     local title = library.Layout:Text(root, options.Title or options.Type or "Notification", {Role = "TextStrong", Size = 13, Weight = Enum.FontWeight.SemiBold})
     title.Position = UDim2.fromOffset(44, 12); title.Size = UDim2.new(1, -86, 0, 18)
     local body = library.Layout:Text(root, text, {Role = "Text", Size = 12, Wrap = true})
-    body.Position = UDim2.fromOffset(16, 36); body.Size = UDim2.new(1, -32, 0, lines * 17)
+    body.Position = UDim2.fromOffset(16, 36); body.Size = UDim2.new(1, -32, 0, bodyHeight)
     body.TextYAlignment = Enum.TextYAlignment.Top
     local close = library.Layout:Text(root, "×", {Class = "TextButton", Name = "Dismiss", Size = 15, Align = Enum.TextXAlignment.Center})
     close.BackgroundTransparency = 0

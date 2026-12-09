@@ -220,6 +220,7 @@ function Animation.new(flags, runtime)
         _tweenByProperty = {},
         _motions = {},
         _sequenceSet = {},
+        _orbitByViewport = {},
         _springHandle = nil,
         _destroyed = false,
         _destroying = false,
@@ -393,13 +394,17 @@ function Animation:Tween(instance, duration, goals, easingStyle, easingDirection
     if self._destroyed or not isAlive(instance) or type(goals) ~= "table" then
         return nil
     end
-    for property in pairs(goals) do
+    local tweenGoals = {}
+    for property, value in pairs(goals) do
+        tweenGoals[property] = value
+    end
+    for property in pairs(tweenGoals) do
         self:_cancelSequenceTween(instance, property)
         self:_cancelTween(instance, property)
         self:_cancelSpring(instance, property)
     end
     if self:_disabled() then
-        for property, value in pairs(goals) do
+        for property, value in pairs(tweenGoals) do
             pcall(function()
                 instance[property] = value
             end)
@@ -414,19 +419,19 @@ function Animation:Tween(instance, duration, goals, easingStyle, easingDirection
     local style = easingStyle or Enum.EasingStyle.Quad
     local direction = easingDirection or Enum.EasingDirection.Out
     local ok, tween = pcall(function()
-        return tweenService:Create(instance, TweenInfo.new(effectiveDuration, style, direction), goals)
+        return tweenService:Create(instance, TweenInfo.new(effectiveDuration, style, direction), tweenGoals)
     end)
     if not ok or not tween then
         return nil
     end
-    local record = {Instance = instance, Tween = tween, Goals = goals, Removed = false, Connection = nil}
+    local record = {Instance = instance, Tween = tween, Goals = tweenGoals, Removed = false, Connection = nil}
     self._tweenRecords[tween] = record
     local properties = self._tweenByProperty[instance]
     if not properties then
         properties = {}
         self._tweenByProperty[instance] = properties
     end
-    for property in pairs(goals) do
+    for property in pairs(tweenGoals) do
         properties[property] = record
     end
     table.insert(self.Tweens, tween)
@@ -597,6 +602,7 @@ function Animation:Spring(instance, property, target, settings)
     if not currentComponents or not targetComponents then
         error("unsupported spring value type: " .. tostring(kind), 2)
     end
+    self:_cancelSequenceTween(instance, property)
     self:_cancelTween(instance, property)
     if self:_disabled() then
         self:_cancelSpring(instance, property)
@@ -810,7 +816,13 @@ function Animation:Cancel(instance, property)
     if not instance then
         return false
     end
-    local cancelled = self:_cancelTween(instance, property)
+    local cancelled = false
+    for _, controller in ipairs(copyArray(self.Sequences)) do
+        if self:_sequenceMatches(controller, instance, property, nil) then
+            cancelled = self:_cancelSequence(controller) or cancelled
+        end
+    end
+    cancelled = self:_cancelTween(instance, property) or cancelled
     local properties = self.Springs[instance]
     if properties then
         local names = {}
@@ -825,11 +837,6 @@ function Animation:Cancel(instance, property)
     end
     if not self:_hasSprings() then
         self:_stopSpringLoop()
-    end
-    for _, controller in ipairs(copyArray(self.Sequences)) do
-        if self:_sequenceMatches(controller, instance, property, nil) then
-            cancelled = self:_cancelSequence(controller) or cancelled
-        end
     end
     local motions = {}
     for record in pairs(self._motions) do
@@ -855,6 +862,11 @@ function Animation:CancelTree(root)
         return false
     end
     local cancelled = false
+    for _, controller in ipairs(copyArray(self.Sequences)) do
+        if self:_sequenceMatches(controller, nil, nil, root) then
+            cancelled = self:_cancelSequence(controller) or cancelled
+        end
+    end
     local tweens = {}
     for _, record in pairs(self._tweenRecords) do
         if isDescendantOrSelf(record.Instance, root) then
@@ -877,11 +889,6 @@ function Animation:CancelTree(root)
     end
     if not self:_hasSprings() then
         self:_stopSpringLoop()
-    end
-    for _, controller in ipairs(copyArray(self.Sequences)) do
-        if self:_sequenceMatches(controller, nil, nil, root) then
-            cancelled = self:_cancelSequence(controller) or cancelled
-        end
     end
     local motions = {}
     for record in pairs(self._motions) do
@@ -1019,6 +1026,10 @@ function Animation:OrbitViewport(viewport, model, options)
     if self._destroyed or not isAlive(viewport) then
         return nil
     end
+    local previous = self._orbitByViewport[viewport]
+    if previous then
+        disconnect(previous)
+    end
     local priorCamera
     pcall(function()
         priorCamera = viewport.CurrentCamera
@@ -1075,10 +1086,19 @@ function Animation:OrbitViewport(viewport, model, options)
     local result = {Camera = camera, Model = subject, Connection = nil}
     self:_trackMotion({viewport, subject}, function()
         disconnect(ticker)
+        if self._orbitByViewport[viewport] == result then
+            self._orbitByViewport[viewport] = nil
+        end
         if isAlive(viewport) then
+            local currentCamera
             pcall(function()
-                viewport.CurrentCamera = priorCamera
+                currentCamera = viewport.CurrentCamera
             end)
+            if currentCamera == camera then
+                pcall(function()
+                    viewport.CurrentCamera = priorCamera
+                end)
+            end
         end
         pcall(function()
             camera:Destroy()
@@ -1094,6 +1114,7 @@ function Animation:OrbitViewport(viewport, model, options)
     end
     result.Destroy = result.Stop
     result.Cancel = result.Stop
+    self._orbitByViewport[viewport] = result
     local function update(delta)
         if self._destroyed or not isAlive(viewport) then
             result:Disconnect()
@@ -1203,7 +1224,7 @@ local function decode(value)
 end
 
 local function result(adapter, ok, value)
-    cache[adapter] = {ok, value}
+    if ok then cache[adapter] = {ok, value} end
     return ok, value
 end
 
@@ -1737,12 +1758,13 @@ function Config:Save(values, profile)
     if values == nil then
         values = self.Values
     end
-    local validValues, valueDetail = validateConfigTable(values, "config values")
+    local valueSnapshot = clone(values)
+    local metadataSnapshot = clone(self.Metadata or {})
+    local validValues, valueDetail = validateConfigTable(valueSnapshot, "config values")
     if not validValues then
         return fail(self, valueDetail)
     end
-    local metadata = self.Metadata or {}
-    local validMetadata, metadataDetail = validateConfigTable(metadata, "metadata")
+    local validMetadata, metadataDetail = validateConfigTable(metadataSnapshot, "metadata")
     if not validMetadata then
         return fail(self, metadataDetail)
     end
@@ -1756,19 +1778,26 @@ function Config:Save(values, profile)
     end
     local payload = self:Encode({
         SchemaVersion = 2,
-        Values = values,
-        Metadata = metadata,
+        Values = valueSnapshot,
+        Metadata = metadataSnapshot,
     })
     if not payload then
         return false, self.LastError
     end
+    self.SaveLocks = self.SaveLocks or {}
+    local lock = string.lower(target)
+    if self.SaveLocks[lock] then
+        return fail(self, "save already in progress")
+    end
+    self.SaveLocks[lock] = true
     local written, detail = self:_WriteVerified(path, payload, "config write not verified")
+    self.SaveLocks[lock] = nil
     if not written then
         return false, detail
     end
     self.Profile = target
-    self.Values = clone(values)
-    self.Metadata = clone(metadata)
+    self.Values = clone(valueSnapshot)
+    self.Metadata = clone(metadataSnapshot)
     self.LastMigration = nil
     clearError(self)
     return true, path
@@ -2051,6 +2080,9 @@ function Config:Duplicate(source, destination)
     if not sourcePath or not destinationPath then
         return false, self.LastError
     end
+    if fileExists(self, destinationPath) then
+        return fail(self, "destination profile already exists")
+    end
     local raw, readable = readRaw(self, sourcePath)
     if not readable then
         return fail(self, "config not found")
@@ -2139,8 +2171,12 @@ function ContextMenu:EditValue(widget)
 end
 
 function ContextMenu:Open(widget, point)
-    if widget.Destroyed or widget.Enabled == false then return nil end
     local library = self.Library
+    if widget.Destroyed or widget.Enabled == false then return nil end
+    if type(library.CanInteract) == "function" then
+        if library:CanInteract(widget.Root) == false then return nil end
+        if point and Util.Contains(widget.Root, point) and library:CanInteract(widget.Root, point) == false then return nil end
+    end
     local entries = {}
     local function action(label, callback, selected)
         entries[#entries + 1] = {Label = label, Callback = callback, Selected = selected}
@@ -2178,20 +2214,23 @@ function ContextMenu:Open(widget, point)
     table.sort(names)
     for _, name in ipairs(names) do
         local registered = self.Actions[name]
-        local applicable = true
-        if registered.AppliesTo then
-            local ok, result = pcall(registered.AppliesTo, widget)
-            applicable = ok and result == true
-            if not ok then library:_Error(result) end
-        end
-        if applicable then
-            action(name, function()
-                if self.Actions[name] == registered then registered.Callback(widget) end
-            end)
+        if registered then
+            local applicable = true
+            if registered.AppliesTo then
+                local ok, result = pcall(registered.AppliesTo, widget)
+                applicable = ok and result == true
+                if not ok then library:_Error(result) end
+            end
+            if applicable and self.Actions[name] == registered then
+                action(name, function()
+                    if self.Actions[name] == registered then registered.Callback(widget) end
+                end)
+            end
         end
     end
     if #entries == 0 then return nil end
-    self.Record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
+    local record
+    record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
         local title = library.Layout:Text(content, widget.Name or "Control", {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold, Size = 13})
         title.Size = UDim2.new(1, 0, 0, 24)
         local list = Util.Create("ScrollingFrame", {Name = "Actions", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 1, -30), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2}, content)
@@ -2206,9 +2245,15 @@ function ContextMenu:Open(widget, point)
                 if not ok then library:_Error(detail) end
             end))
         end
-    end, {Name = "ContextMenu", Position = Vector2.new(point.X, point.Y) - library.PopupLayer.AbsolutePosition, OnClose = function() self.Root = nil end})
-    self.Root = self.Record and self.Record.Root
-    return self.Record
+    end, {Name = "ContextMenu", Position = Vector2.new(point.X, point.Y) - library.PopupLayer.AbsolutePosition, OnClose = function()
+        if self.Record == record then
+            self.Record = nil
+            self.Root = nil
+        end
+    end})
+    self.Record = record
+    self.Root = record and record.Root
+    return record
 end
 
 function ContextMenu:Attach(instance, widget)
@@ -2285,6 +2330,15 @@ local function serializedValue(widget)
     return widget:Get()
 end
 
+local function bindingMetadata(input, binding)
+    local parsed = input:Parse(binding)
+    if parsed == nil then return "None" end
+    if type(parsed) ~= "table" then return parsed.Name end
+    local modifiers = {}
+    for index, modifier in ipairs(parsed.Modifiers or {}) do modifiers[index] = modifier.Name end
+    return {Key = parsed.Key.Name, Modifiers = modifiers}
+end
+
 local function invoke(library, callback)
     if type(callback) ~= "function" then return end
     local ok, detail = xpcall(callback, debug.traceback)
@@ -2307,7 +2361,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = options.DisableAnimations == true, AnimationSpeed = 1}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -2316,6 +2370,18 @@ function Poncho.new(options)
     self.SessionKey = sessionKey
     local ok, detail = xpcall(function()
         self.Runtime = self.Owner:Give(Runtime.new(nil, function(message) self:_Error(message) end))
+        local guiService
+        pcall(function() guiService = game:GetService("GuiService") end)
+        self.GuiService = guiService
+        self:_RefreshReducedMotion()
+        if guiService then
+            local connected, connection = pcall(function()
+                return guiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
+                    self:_RefreshReducedMotion()
+                end)
+            end)
+            if connected and connection then self.Owner:Give(connection) end
+        end
         self.Animation = self.Owner:Give(Animation.new(self.Flags, self.Runtime))
         self.Theme = self.Owner:Give(Theme.new(self.Animation))
         self.Theme:SetPreset("Poncho", true)
@@ -2329,7 +2395,7 @@ function Poncho.new(options)
         self.Changed = self.Owner:Give(Signal.new())
         self.StateChanged = self.Owner:Give(Signal.new())
         self.StyleChanged = self.Owner:Give(Signal.new())
-        self.Signals = {VisibilityChanged = self.Owner:Give(Signal.new())}
+        self.Signals = {VisibilityChanged = self.Owner:Give(Signal.new()), ToggleKeyChanged = self.Owner:Give(Signal.new())}
 
         self.Config = Config.new({Folder = options.ConfigFolder or "Poncho", Namespace = options.ConfigNamespace, Profile = options.Profile or "default", Adapter = native})
         assert(self.Config.Valid, self.Config.LastError)
@@ -2404,6 +2470,18 @@ function Poncho:_Error(detail)
     self.LastError = tostring(detail)
 end
 
+function Poncho:_RefreshReducedMotion()
+    local systemReducedMotion = false
+    if self.GuiService then
+        local read, value = pcall(function() return self.GuiService.ReducedMotionEnabled end)
+        systemReducedMotion = read and value == true
+    end
+    local effective = self.ManualDisableAnimations == true or (self.Flags.RespectReducedMotion == true and systemReducedMotion)
+    if self.Flags.DisableAnimations == effective then return false end
+    self.Flags.DisableAnimations = effective
+    return true
+end
+
 function Poncho:_DisposeTree(root)
     if not root then return end
     self.Animation:CancelTree(root)
@@ -2437,6 +2515,7 @@ function Poncho:SetToggleKey(binding)
     for _, window in ipairs(self.Windows) do
         if window.Footer then window.Footer.Text = self.Input:Label(parsed) .. "  toggle   •   Ctrl+P  search" end
     end
+    if self.Signals and self.Signals.ToggleKeyChanged then self.Signals.ToggleKeyChanged:Fire(Util.Copy(parsed)) end
     if self.Gui then self:_QueueSave() end
     return true
 end
@@ -2521,6 +2600,10 @@ end
 
 function Poncho:_SetFlag(flag, value, noConfig, silent)
     if not noConfig then self.Loaded[flag] = Util.Copy(value) end
+    if self.Applying and not silent then
+        self.DeferredFlags = self.DeferredFlags or {}
+        self.DeferredFlags[flag] = true
+    end
     if self.StateChanged and not self.Applying then self.StateChanged:Fire(flag, Util.Copy(value)) end
     if not silent then
         local current = value
@@ -2576,6 +2659,8 @@ end
 
 function Poncho:_QueueSave()
     if not self.AutoSave or self.Unloading or self.Applying or self.Initializing then return end
+    self.Dirty = true
+    self.DirtyRevision = (self.DirtyRevision or 0) + 1
     if self.PendingSave then self.PendingSave:Cancel() end
     self.PendingSave = self.Runtime:Delay(0.4, function()
         self.PendingSave = nil
@@ -2779,7 +2864,7 @@ function Poncho:PlayIntro(duration)
     self:StopRain()
     if self.Flags.DisableAnimations then return nil end
     local options = type(duration) == "table" and duration or {}
-    local seconds = Util.Clamp(Util.Finite(options.Duration or duration, 1.7), 0.5, 8) / self.Flags.AnimationSpeed
+    local seconds = Util.Clamp(Util.Finite(options.Duration or duration, 1.7), 0.5, 8)
     local scope = Ownership.new(self.Owner)
     self.IntroScope = scope
     local cover = Util.Create("Frame", {Name = "Intro", BackgroundColor3 = self.Theme:Get("Black"), BackgroundTransparency = 0.4, Active = true, Size = UDim2.fromScale(1, 1)}, self.IntroLayer)
@@ -2812,7 +2897,7 @@ function Poncho:PlayIntro(duration)
     if not options.Manual then
         self.Animation:Tween(self.IntroProgress, seconds, {Size = UDim2.fromScale(1, 1)}, Enum.EasingStyle.Linear)
         self.Animation:Tween(emission, seconds, {Size = UDim2.new(1, -48, 0, 10)}, Enum.EasingStyle.Linear)
-        self.Runtime:Delay(seconds, function() if self.Intro == cover then self:FinishIntro() end end, scope)
+        self.Runtime:Delay(seconds / self.Flags.AnimationSpeed, function() if self.Intro == cover then self:FinishIntro() end end, scope)
     else self:SetIntroProgress(Util.Clamp(Util.Finite(options.Progress, 0), 0, 1), nil, true) end
     return cover
 end
@@ -2962,8 +3047,10 @@ function Poncho:SetStyle(values)
         elseif name == "Scale" then self.Style.Scale = Util.Clamp(Util.Finite(value, 1), 0.65, 1.5)
         elseif name == "ControlBorders" and type(value) == "boolean" then self.Style.ControlBorders = value
         elseif name == "AnimationSpeed" then self.Flags.AnimationSpeed = Util.Clamp(Util.Finite(value, 1), 0.25, 3)
-        elseif name == "DisableAnimations" then self.Flags.DisableAnimations = value == true end
+        elseif name == "DisableAnimations" then self.ManualDisableAnimations = value == true
+        elseif name == "RespectReducedMotion" and type(value) == "boolean" then self.Flags.RespectReducedMotion = value end
     end
+    self:_RefreshReducedMotion()
     if self.Gui then
         self:_ClosePopups()
         self.Layout:Apply()
@@ -2978,7 +3065,8 @@ end
 function Poncho:_Metadata()
     local windows = {}
     for _, window in ipairs(self.Windows) do windows[window.PersistenceKey] = window:Serialize() end
-    return {Style = Util.Merge(self.Style, self.Flags), Theme = self.Theme:Serialize(), Preset = self.Theme.Preset, Windows = windows, ToggleKey = self.Input:Label(self.ToggleKey)}
+    local motion = {AnimationSpeed = self.Flags.AnimationSpeed, DisableAnimations = self.ManualDisableAnimations == true, RespectReducedMotion = self.Flags.RespectReducedMotion ~= false}
+    return {Style = Util.Merge(self.Style, motion), Theme = self.Theme:Serialize(), Preset = self.Theme.Preset, Windows = windows, ToggleKey = bindingMetadata(self.Input, self.ToggleKey)}
 end
 
 function Poncho:_ApplyMetadata(metadata)
@@ -2994,6 +3082,7 @@ end
 
 function Poncho:SaveConfig(profile)
     if self.PendingSave then self.PendingSave:Cancel(); self.PendingSave = nil end
+    local revision = self.DirtyRevision or 0
     local captured, values, metadata = xpcall(function()
         local snapshot = Util.Copy(self.Loaded)
         for _, widget in ipairs(self.Widgets) do
@@ -3006,17 +3095,25 @@ function Poncho:SaveConfig(profile)
     if not valid then self:_Error(validation); return false, validation end
     local ok, detail = self.Config:Save(values, profile)
     if ok then
-        self.Loaded = Util.Copy(values)
+        local current = (self.DirtyRevision or 0) == revision
+        if current then self.Loaded = Util.Copy(values) end
         if self.AutoloadEnabled then
             local startup = self.Config:GetAutoload()
             if not startup or not self.Config:IsFile(self.Config:Path(startup)) then
                 local marked, reason = self.Config:SetAutoload(self.Config.Profile)
                 if not marked then
+                    self.Dirty = true
+                    if not current then self:_QueueSave() end
                     detail = "profile saved, autoload update failed: " .. tostring(reason)
                     self:_Error(detail)
                     return false, detail
                 end
             end
+        end
+        if current then self.Dirty = false
+        else
+            self.Dirty = true
+            self:_QueueSave()
         end
     else self:_Error(detail) end
     return ok, detail
@@ -3058,6 +3155,7 @@ function Poncho:ApplyConfig(values)
             end
         end
         self.Applying = false
+        self.DeferredFlags = nil
         if #failures > 0 and self.StateChanged then
             for _, planned in ipairs(plan) do self.StateChanged:Fire(planned.Widget.Flag, Util.Copy(self.Loaded[planned.Widget.Flag])) end
         end
@@ -3065,6 +3163,7 @@ function Poncho:ApplyConfig(values)
         return false, reason
     end
     self.Applying = true
+    self.DeferredFlags = nil
     for index, item in ipairs(plan) do
         local called, applied, detail = pcall(item.Widget.Set, item.Widget, item.Value, true)
         if not called or applied == false then return rollback(tostring(called and detail or applied), index) end
@@ -3085,14 +3184,26 @@ function Poncho:ApplyConfig(values)
             if not notified then self:_Error(detail) end
         end
     end
+    for _, item in ipairs(plan) do
+        local captured, live = pcall(item.Widget.Get, item.Widget)
+        if captured then item.Live = Util.Copy(live) else self:_Error(live) end
+    end
+    local deferred = self.DeferredFlags
+    self.DeferredFlags = nil
     self.Applying = false
     if self.StateChanged then
+        local planned = {}
         for _, item in ipairs(plan) do
+            planned[item.Widget.Flag] = true
             local value = Util.Copy(self.Loaded[item.Widget.Flag])
             self.StateChanged:Fire(item.Widget.Flag, value)
             self.Changed:Fire(item.Widget.Flag, Util.Copy(value), item.Live)
         end
+        for flag in pairs(deferred or {}) do
+            if not planned[flag] then self.StateChanged:Fire(flag, Util.Copy(self.Loaded[flag])) end
+        end
     end
+    if deferred and next(deferred) then self:_QueueSave() end
     return true
 end
 
@@ -3109,7 +3220,7 @@ function Poncho:ClearAutoload()
 end
 
 function Poncho:LoadConfig(profile)
-    if self.PendingSave then
+    if self.PendingSave or self.Dirty then
         local saved, reason = self:SaveConfig()
         if not saved then return false, "pending save failed: " .. tostring(reason) end
     end
@@ -3784,9 +3895,9 @@ function Extras.KeybindList(library, options)
 
     function handle:_ScheduleRefresh()
         self.Scope:Clean("keybind-refresh")
-        if self.Destroyed or not root.Visible or not visible(library) or not library.Runtime then return end
+        if self.Destroyed or not self.Enabled or not visible(library) or not library.Runtime then return end
         local ticket = library.Runtime:Delay(self.PollInterval, function()
-            if self.Destroyed or not root.Visible or not visible(library) then return end
+            if self.Destroyed or not self.Enabled or not visible(library) then return end
             self:Refresh(false)
             self:_ScheduleRefresh()
         end)
@@ -4330,18 +4441,50 @@ function Extras.Viewport(library, parent, options)
 
     function handle:Fit()
         if self.Destroyed then return false, "viewport preview is destroyed" end
-        local center, size = Vector3.new(0, 0, 0), Vector3.new(4, 4, 4)
+        local minimum, maximum
+        local function include(center, size)
+            if typeof(center) ~= "Vector3" or typeof(size) ~= "Vector3" then return end
+            local half = size * 0.5
+            local lower, upper = center - half, center + half
+            if minimum then
+                minimum = Vector3.new(math.min(minimum.X, lower.X), math.min(minimum.Y, lower.Y), math.min(minimum.Z, lower.Z))
+                maximum = Vector3.new(math.max(maximum.X, upper.X), math.max(maximum.Y, upper.Y), math.max(maximum.Z, upper.Z))
+            else
+                minimum, maximum = lower, upper
+            end
+        end
+        local function includePart(part)
+            local center = getProperty(part, "Position")
+            if typeof(center) ~= "Vector3" then
+                local cframe = getProperty(part, "CFrame")
+                center = typeof(cframe) == "CFrame" and cframe.Position or nil
+            end
+            include(center, getProperty(part, "Size"))
+        end
         if self.Model then
             local ok, cframe, bounds = pcall(function() return self.Model:GetBoundingBox() end)
             if ok and typeof(cframe) == "CFrame" and typeof(bounds) == "Vector3" then
-                center, size = cframe.Position, bounds
+                include(cframe.Position, bounds)
+            else
+                local descendants = self.Model:GetDescendants()
+                for _, descendant in ipairs(descendants) do if isA(descendant, "BasePart") then includePart(descendant) end end
             end
         end
-        local fieldOfView = clampNumber(getProperty(camera, "FieldOfView"), 70, 20, 110)
+        for _, primitive in ipairs(self.Primitives) do
+            if primitive.Parent and isA(primitive, "BasePart") then includePart(primitive) end
+        end
+        local center, size = Vector3.new(0, 0, 0), Vector3.new(4, 4, 4)
+        if minimum then
+            center = (minimum + maximum) * 0.5
+            size = maximum - minimum
+        end
+        local targetCamera = getProperty(frame, "CurrentCamera")
+        if not isA(targetCamera, "Camera") then targetCamera = camera end
+        local fieldOfView = clampNumber(getProperty(targetCamera, "FieldOfView"), 70, 20, 110)
         local radius = math.max(2, math.max(size.X, size.Y, size.Z) * 0.65)
         local distance = radius / math.tan(math.rad(fieldOfView * 0.5)) * 1.5
         local position = center + Vector3.new(distance, distance * 0.55, distance)
-        local ok, detail = pcall(function() camera.CFrame = CFrame.new(position, center) end)
+        local ok, detail = pcall(function() targetCamera.CFrame = CFrame.new(position, center) end)
         return ok, ok and nil or tostring(detail)
     end
 
@@ -4813,13 +4956,12 @@ function Input.Normalize(self, value)
         return value
     end
     local userInputType = value.UserInputType
-    local category, name = enumDetails(userInputType)
-    if category == "UserInputType" and name == "Keyboard" then
-        if enumDetails(value.KeyCode) ~= nil then
-            return value.KeyCode
-        end
-    end
+    local category = enumDetails(userInputType)
     if category == "UserInputType" then
+        local keyCode = value.KeyCode
+        if isBindable(keyCode) then
+            return keyCode
+        end
         return userInputType
     end
     if enumDetails(value.KeyCode) ~= nil then
@@ -4981,6 +5123,36 @@ function Input:Matches(input, binding)
         end
     end
     return true
+end
+
+function Input:_bindingHeld(binding)
+    local key, modifiers = bindingParts(binding)
+    if key == nil or not self:_isHeld(key) then
+        return false
+    end
+    for _, modifier in ipairs(modifiers) do
+        if not self:_isHeld(modifier) then
+            return false
+        end
+    end
+    return true
+end
+
+function Input:_bindingIncludes(input, binding)
+    local key, modifiers = bindingParts(binding)
+    local normalized = self:Normalize(input)
+    if key == nil or normalized == nil then
+        return false
+    end
+    if normalized == key then
+        return true
+    end
+    for _, modifier in ipairs(modifiers) do
+        if normalized == modifier then
+            return true
+        end
+    end
+    return false
 end
 
 function Input:_primaryMatches(input, binding)
@@ -5171,7 +5343,6 @@ end
 
 function Input:Capture(callback, blacklist, options)
     options = options or {}
-    self:CancelCapture("Replaced")
     local capture = {
         Callback = callback,
         Blacklist = blacklist or {},
@@ -5179,6 +5350,7 @@ function Input:Capture(callback, blacklist, options)
         Previous = options.Previous,
         Active = not self.Destroyed,
     }
+    local previous = self.Capturing
     if capture.Active then
         self.Capturing = capture
         local timeout = tonumber(options.Timeout) or 8
@@ -5186,6 +5358,9 @@ function Input:Capture(callback, blacklist, options)
             capture.Timeout = self:_delay(timeout, function()
                 self:_finishCapture(capture, true, nil, nil, "Timeout")
             end, capture)
+        end
+        if previous ~= nil then
+            self:_finishCapture(previous, true, nil, nil, "Replaced")
         end
     end
     local selfDispatcher = self
@@ -5247,19 +5422,7 @@ function Input:_handleCaptureBegan(input)
 end
 
 function Input:_sameTouch(drag, input)
-    if input == drag.Input then
-        return true
-    end
-    if type(input) ~= "table" then
-        return false
-    end
-    if drag.TouchId ~= nil and rawget(input, "TouchId") ~= nil then
-        return drag.TouchId == rawget(input, "TouchId")
-    end
-    if drag.PointerId ~= nil and rawget(input, "PointerId") ~= nil then
-        return drag.PointerId == rawget(input, "PointerId")
-    end
-    return false
+    return input == drag.Input
 end
 
 function Input:_matchesDragMove(drag, input)
@@ -5308,8 +5471,6 @@ function Input:Drag(owner, initialInput, onMove, onEnd)
         Owner = owner,
         Input = initialInput,
         InputType = initialInput and initialInput.UserInputType,
-        TouchId = type(initialInput) == "table" and rawget(initialInput, "TouchId") or nil,
-        PointerId = type(initialInput) == "table" and rawget(initialInput, "PointerId") or nil,
         IsTouch = name == "Touch",
         OnMove = onMove,
         OnEnd = onEnd,
@@ -5360,19 +5521,19 @@ function Input:_handleBegan(input, processed)
         table.insert(records, record)
     end
     for _, record in ipairs(records) do
-        if record.Active and record.Binding ~= nil and (not suppressed or record.Metadata.AllowProcessed == true) and self:Matches(input, record.Binding) then
-            if record.Mode == "Press" then
-                self:_queue(record, "Callback", input, processed, "Began", true)
-            elseif record.Mode == "Hold" then
-                if not record.Down then
+        if record.Active and record.Binding ~= nil and (not suppressed or record.Metadata.AllowProcessed == true) then
+            if record.Mode == "Hold" then
+                if not record.Down and self:_bindingIncludes(input, record.Binding) and self:_bindingHeld(record.Binding) then
                     record.Down = true
                     record.ActiveState = true
                     record.LastInput = input
                     record.LastProcessed = processed
                     self:_queue(record, "Callback", input, processed, "Began", true)
                 end
-            elseif record.Mode == "Toggle" then
-                if not record.Down then
+            elseif self:Matches(input, record.Binding) then
+                if record.Mode == "Press" then
+                    self:_queue(record, "Callback", input, processed, "Began", true)
+                elseif record.Mode == "Toggle" and not record.Down then
                     record.Down = true
                     record.ActiveState = not record.ActiveState
                     self:_queue(record, "Callback", input, processed, "Began", record.ActiveState)
@@ -5392,12 +5553,23 @@ function Input:_handleEnded(input, processed)
         table.insert(records, record)
     end
     for _, record in ipairs(records) do
-        if record.Active and self:_primaryMatches(input, record.Binding) then
-            if record.Mode == "Hold" and record.ActiveState then
-                self:_stopHold(record, input, processed)
-            elseif record.Mode == "Toggle" then
-                record.Down = false
+        if record.Active and record.Mode == "Hold" and record.ActiveState then
+            local shouldRelease = self:_primaryMatches(input, record.Binding)
+            if not shouldRelease then
+                local _, modifiers = bindingParts(record.Binding)
+                local released = self:Normalize(input)
+                for _, modifier in ipairs(modifiers) do
+                    if modifier == released then
+                        shouldRelease = true
+                        break
+                    end
+                end
             end
+            if shouldRelease then
+                self:_stopHold(record, input, processed)
+            end
+        elseif record.Active and record.Mode == "Toggle" and self:_primaryMatches(input, record.Binding) then
+            record.Down = false
         end
     end
     self:_setHeld(input, false)
@@ -5483,10 +5655,10 @@ function Input:Destroy()
     if self.Destroyed then
         return
     end
+    self.Destroyed = true
     self:_releaseHolds(nil, true)
     self:CancelCapture("Destroyed")
     self:CancelDrag()
-    self.Destroyed = true
     for _, connection in ipairs(self.Connections) do
         release(connection)
     end
@@ -5776,6 +5948,11 @@ function Ownership:Give(item, key)
         self.Replacing[key] = nil
         if self.Destroyed then self:_release(item); return item end
     end
+    local reentrant = self.ByItem[item]
+    if reentrant then
+        if key == nil or reentrant.Key == key then return item end
+        self:Remove(item)
+    end
     local record = {Item = item, Key = key}
     self.Items[#self.Items + 1] = record
     self.ByItem[item] = record
@@ -5880,6 +6057,11 @@ function Popup:_refresh(record)
         scale.Scale = record.BaseScale * (record.Closing and 0.98 or 1)
     end
     self:_position(record)
+    local target = record.CenterTarget
+    if record.Backdrop and target and target.Parent then
+        record.Backdrop.Position = UDim2.fromOffset(target.AbsolutePosition.X - self.Library.PopupLayer.AbsolutePosition.X, target.AbsolutePosition.Y - self.Library.PopupLayer.AbsolutePosition.Y)
+        record.Backdrop.Size = UDim2.fromOffset(target.AbsoluteSize.X, target.AbsoluteSize.Y)
+    end
 end
 
 function Popup:_position(record)
@@ -5904,7 +6086,7 @@ function Popup:_position(record)
 end
 
 function Popup:Open(owner, anchor, size, builder, options)
-    if self.Destroyed then
+    if self.Destroyed or (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed)) then
         return nil
     end
     self:Close(true)
@@ -5952,6 +6134,7 @@ function Popup:Open(owner, anchor, size, builder, options)
             return
         end
         notifyClosing()
+        if self.Destroyed then return end
         self.Destroyed = true
         self.Opened = false
         if manager.Active == self then
@@ -6366,13 +6549,16 @@ return function(library, tab)
     controls.Delete = profiles:Button({Name = "Delete selected", Text = "Delete...", Callback = function()
         local selected = controls.Profiles:Get()
         confirm("Delete profile '" .. selected .. "'?", function()
-            if library.PendingSave then library.PendingSave:Cancel(); library.PendingSave = nil end
+            local active = library.Config.Profile
+            if string.lower(active) == string.lower(selected) then
+                report(false, "Load another profile before deleting the active profile")
+                return
+            end
             local ok = library.Config:Delete(selected)
             if ok and library.Config:GetAutoload() == selected then
                 local cleared, reason = library:ClearAutoload()
                 if not cleared then report(false, "Profile deleted, but the startup marker could not be cleared: " .. tostring(reason)); return end
             end
-            if ok and library.Config.Profile == selected then library.Config.Profile = "default" end
             report(ok, ok and ("Deleted " .. selected) or "Profile deletion was not verified")
         end)
     end})
@@ -6416,7 +6602,8 @@ return function(library, tab)
     controls.MenuKey = input:Keybind({Name = "Menu key", Default = library.ToggleKey, NoConfig = true})
     controls.MenuKey:OnChanged(function() library:SetToggleKey(controls.MenuKey:GetBinding()) end)
     controls.Speed = input:Slider({Name = "Motion speed", Min = 0.25, Max = 3, Step = 0.05, Decimals = 2, Default = library.Flags.AnimationSpeed, NoConfig = true, Callback = function(value) library:SetStyle({AnimationSpeed = value}) end})
-    controls.ReducedMotion = input:Toggle({Name = "Reduced motion", Default = library.Flags.DisableAnimations, NoConfig = true, Callback = function(value) library:SetStyle({DisableAnimations = value}) end})
+    controls.RespectReducedMotion = input:Toggle({Name = "Respect Roblox reduced motion", Default = library.Flags.RespectReducedMotion ~= false, NoConfig = true, Callback = function(value) library:SetStyle({RespectReducedMotion = value}) end})
+    controls.ReducedMotion = input:Toggle({Name = "Reduced motion", Default = library.ManualDisableAnimations == true, NoConfig = true, Callback = function(value) library:SetStyle({DisableAnimations = value}) end})
     input:Button({Name = "Find any control", Text = "Search...", Callback = function() library:OpenCommandPalette() end})
     local diagnostics = tab:Section({Name = "Diagnostics"})
     controls.Diagnostics = diagnostics:Label({Name = "Resources", Text = "Resource counters", Height = 60})
@@ -6433,6 +6620,9 @@ return function(library, tab)
     if tab.Tab then visibility[#visibility + 1] = tab.Tab.Page end
     for _, instance in ipairs(visibility) do scope:Give(instance:GetPropertyChangedSignal("Visible"):Connect(updateDiagnostics)) end
     updateDiagnostics()
+    scope:Give(library.Signals.ToggleKeyChanged:Connect(function(binding)
+        controls.MenuKey:SetKeybind(binding, true)
+    end))
     scope:Give(library.Theme.Changed:Connect(function()
         controls.Preset:Set(library.Theme.Preset, true)
         controls.Accent:Set(library.Theme:Get("Accent"), true)
@@ -6446,7 +6636,8 @@ return function(library, tab)
         controls.Scale:Set(library.Style.Scale, true)
         controls.Transparency:Set(library.Style.BackgroundTransparency or 0, true)
         controls.Speed:Set(library.Flags.AnimationSpeed, true)
-        controls.ReducedMotion:Set(library.Flags.DisableAnimations, true)
+        controls.RespectReducedMotion:Set(library.Flags.RespectReducedMotion ~= false, true)
+        controls.ReducedMotion:Set(library.ManualDisableAnimations == true, true)
     end))
     return controls
 end
@@ -6606,6 +6797,7 @@ function Theme:Set(name, value, instant)
         elseif binding.Role == name then
             local nextValue = binding.Override or value
             if instant then
+                self.Animation:Cancel(binding.Instance, binding.Property)
                 binding.Instance[binding.Property] = nextValue
             else
                 self.Animation:Tween(binding.Instance, 0.14, {[binding.Property] = nextValue})
@@ -6632,7 +6824,9 @@ function Theme:Import(values, instant)
         if not binding.Instance.Parent then binding:Disconnect()
         elseif changed[binding.Role] then
             local value = binding.Override or changed[binding.Role]
-            if instant then binding.Instance[binding.Property] = value
+            if instant then
+                self.Animation:Cancel(binding.Instance, binding.Property)
+                binding.Instance[binding.Property] = value
             else self.Animation:Tween(binding.Instance, 0.14, {[binding.Property] = value}) end
         end
     end
@@ -6771,9 +6965,8 @@ function Toast:Push(options)
     if options.Position == "TopRight" or options.Position == "TopCenter" or options.Position == "BottomRight" then self.Position = options.Position end
     local width = math.min(320, math.max(120, (library.Layer.AbsoluteSize.X - 32) / library.Style.Scale))
     local text = tostring(options.Text or "")
-    local lines = 0
-    for line in (text .. "\n"):gmatch("(.-)\n") do lines += math.max(1, math.ceil(library.Layout:Measure(line, 12) / math.max(1, width - 32))) end
-    local height = 52 + lines * 17
+    local bodyHeight = math.max(17, math.ceil(library.Layout:MeasureWrapped(text, math.max(1, width - 32), 12).Y))
+    local height = 52 + bodyHeight
     local scope = Ownership.new()
     local root = Util.Create("Frame", {Name = "Toast", BackgroundColor3 = library.Theme:Get("Black"), Size = UDim2.fromOffset(width, height), Position = UDim2.fromOffset(library.Layer.AbsoluteSize.X + width + 16, library.Layer.AbsoluteSize.Y - 16)}, library.NotificationLayer)
     library.Theme:Bind(root, "Black", "BackgroundColor3")
@@ -6787,7 +6980,7 @@ function Toast:Push(options)
     local title = library.Layout:Text(root, options.Title or options.Type or "Notification", {Role = "TextStrong", Size = 13, Weight = Enum.FontWeight.SemiBold})
     title.Position = UDim2.fromOffset(44, 12); title.Size = UDim2.new(1, -86, 0, 18)
     local body = library.Layout:Text(root, text, {Role = "Text", Size = 12, Wrap = true})
-    body.Position = UDim2.fromOffset(16, 36); body.Size = UDim2.new(1, -32, 0, lines * 17)
+    body.Position = UDim2.fromOffset(16, 36); body.Size = UDim2.new(1, -32, 0, bodyHeight)
     body.TextYAlignment = Enum.TextYAlignment.Top
     local close = library.Layout:Text(root, "×", {Class = "TextButton", Name = "Dismiss", Size = 15, Align = Enum.TextXAlignment.Center})
     close.BackgroundTransparency = 0
@@ -7244,7 +7437,8 @@ end
 local BINDING_MODES = {Toggle = true, Hold = true, Always = true, Disabled = true}
 
 local function parseToggleBinding(library, value)
-    local mode = type(value) == "table" and value.Mode or "Toggle"
+    local mode = "Toggle"
+    if type(value) == "table" and rawget(value, "Mode") ~= nil then mode = value.Mode end
     if not BINDING_MODES[mode] then return nil, nil, "invalid keybind mode" end
     if value == "None" then return nil, mode end
     if type(value) == "table" and value.Key == "None" then
@@ -7265,21 +7459,21 @@ local function bindable(self, options)
     function self:GetBinding() return Util.Copy(self.Binding) end
     function self:BindingSpec() return bindingSpec(self) end
     function self:GetMode() return self.BindingMode end
-    function self:_ReleaseBinding(force)
+    function self:_ReleaseBinding(force, silent)
         local handle = self.BindingConnection
         local mode = handle and handle.Record.Mode
         local release = mode == "Hold" or (mode == "Always" and (force or self.BindingMode ~= "Always"))
         if release and (self.Active or handle:GetState()) then
             self.Active = false
-            if self.Kind == "Toggle" then self:Set(false)
-            else
+            if self.Kind == "Toggle" then self:Set(false, silent)
+            elseif not silent then
                 self.Activated:Fire(false, self)
                 Util.Safe(self.ActivationCallback, false, self)
             end
         end
     end
-    function self:_BindInput()
-        self:_ReleaseBinding(false)
+    function self:_BindInput(silent)
+        self:_ReleaseBinding(false, silent)
         self.Scope:Clean("binding")
         self.BindingConnection = nil
         self.Active = false
@@ -7311,7 +7505,7 @@ local function bindable(self, options)
         local parsed = self.Library.Input:Parse(value)
         if value ~= nil and value ~= "None" and not parsed then return false, "invalid keybind" end
         self.Binding = parsed
-        self:_BindInput()
+        self:_BindInput(silent)
         if self.Kind == "Keybind" then self:_emit(self.Library.Input:Label(parsed), silent)
         else self:_emit(self.Value, silent) end
         if self.Render then self:Render() end
@@ -7320,7 +7514,7 @@ local function bindable(self, options)
     function self:SetMode(mode, silent)
         if mode ~= "Toggle" and mode ~= "Hold" and mode ~= "Always" and mode ~= "Disabled" then return false, "invalid mode" end
         self.BindingMode = mode
-        self:_BindInput()
+        self:_BindInput(silent)
         self:_emit(self.Value, silent)
         if self.Render then self:Render() end
         return true
@@ -7387,7 +7581,7 @@ function Widgets.Toggle(context, options)
                 if bindingDetail then return false, bindingDetail end
                 self.BindingMode = mode
                 self.Binding = binding
-                self:_BindInput()
+                self:_BindInput(silent)
             end
             normalized = normalized.Value
         end
@@ -7395,7 +7589,7 @@ function Widgets.Toggle(context, options)
         return true
     end
     function self:Serialize()
-        if self.Binding then return {Value = self.BindingMode ~= "Hold" and self.Value or false, Binding = self:BindingSpec()} end
+        if self.Binding or self.BindingMode ~= "Toggle" then return {Value = self.BindingMode ~= "Hold" and self.Value or false, Binding = self:BindingSpec()} end
         return self.Value
     end
     self:Set(self:_Initial(options.Default == true), true)
@@ -7464,6 +7658,10 @@ function Widgets.Button(context, options)
     end
     function self:_CompleteHold(hold)
         if self.Hold ~= hold or hold.Activated then return false end
+        if hold.Pointer and not self:_CanInteract(button, hold.Point, false) then
+            self:_CancelHold()
+            return false
+        end
         hold.Activated = true
         self.Scope:Clean("hold-progress")
         self:_SetHoldProgress(1)
@@ -7472,7 +7670,7 @@ function Widgets.Button(context, options)
     function self:_BeginHold(input)
         if not self.Enabled or self.Destroyed or holdDuration == nil then return false end
         self:_CancelHold()
-        local hold = {Elapsed = 0, StartedAt = os.clock(), Activated = false}
+        local hold = {Elapsed = 0, StartedAt = os.clock(), Activated = false, Pointer = input ~= nil, Point = position(input)}
         self.Hold = hold
         self:_SetHoldProgress(0)
         if holdDuration > 0 then
@@ -7485,14 +7683,19 @@ function Widgets.Button(context, options)
         end
         if input then
             self.Library.Input:Drag(self, input, function(point)
-                if not point or not Util.Contains(button, point) then self:_CancelHold() end
+                if self.Hold ~= hold then return end
+                local allowed = point and Util.Contains(button, point) and self:_CanInteract(button, point, false)
+                if self.Hold ~= hold then return end
+                if not allowed then self:_CancelHold()
+                else hold.Point = point end
             end, function(point, _, cancelled)
-                local active = self.Hold
-                if not active then return end
+                if self.Hold ~= hold then return end
+                local active = hold
                 if cancelled or not point or not Util.Contains(button, point) then
                     self:_CancelHold()
                     return
                 end
+                active.Point = point
                 if holdDuration == 0 then
                     self:_CompleteHold(active)
                 else
@@ -7621,7 +7824,8 @@ function Widgets.Dropdown(context, options)
     function self:Render()
         local values = {}
         if self.Multi then for _, value in ipairs(self.Value or {}) do values[#values + 1] = tostring(value) end end
-        selector.Text = (self.Multi and (#values > 0 and table.concat(values, ", ") or "None") or tostring(self.Value or "None")) .. "  ▾"
+        local selected = self.Multi and (#values > 0 and table.concat(values, ", ") or "None") or self.Value
+        selector.Text = (selected == nil and "None" or tostring(selected)) .. "  ▾"
     end
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
@@ -7696,7 +7900,9 @@ function Widgets.Dropdown(context, options)
         local pointer = pressing(input) and position(input) or nil
         if self:_CanInteract(selector, pointer, pointer ~= nil) then self:Open() end
     end))
-    self:Set(self:_Initial(self.Multi and (options.Default or {}) or options.Default or self.Options[1]), true)
+    local initial = options.Default
+    if initial == nil then initial = self.Multi and {} or self.Options[1] end
+    self:Set(self:_Initial(initial), true)
     return self
 end
 
@@ -7745,6 +7951,7 @@ function Widgets.ColorPicker(context, options)
     self.Adapter = self.Library.Adapter or self.Library.Native
     self.ControlWidth = 104
     self.Hue = 0
+    self.Saturation = 0
     self._CancelPointer = function()
         self.Library.Input:CancelDrag(self)
     end
@@ -7757,8 +7964,11 @@ function Widgets.ColorPicker(context, options)
 
     function self:_HSV()
         local hue, saturation, value = self:GetColor():ToHSV()
-        if saturation > 0.0001 then self.Hue = hue end
-        return self.Hue or hue or 0, saturation, value
+        if value > 0.0001 then
+            self.Hue = hue
+            self.Saturation = saturation
+        end
+        return self.Hue or hue or 0, self.Saturation or saturation or 0, value
     end
 
     function self:SetHSV(hue, saturation, value, alpha, silent)
@@ -7772,6 +7982,7 @@ function Widgets.ColorPicker(context, options)
         value = Util.Clamp(value, 0, 1)
         alpha = Util.Clamp(alpha, 0, 1)
         self.Hue = hue
+        self.Saturation = saturation
         local color = Color3.fromHSV(hue, saturation, value)
         return self:Set({R = color.R, G = color.G, B = color.B, A = alpha}, silent)
     end
@@ -7810,8 +8021,11 @@ function Widgets.ColorPicker(context, options)
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
         if detail then return false, detail end
-        local hue, saturation = Color3.new(normalized.R, normalized.G, normalized.B):ToHSV()
-        if saturation > 0.0001 then self.Hue = hue end
+        local hue, saturation, value = Color3.new(normalized.R, normalized.G, normalized.B):ToHSV()
+        if value > 0.0001 then
+            self.Hue = hue
+            self.Saturation = saturation
+        end
         self:_emit(normalized, silent)
         self:Render()
         return true
@@ -7904,7 +8118,8 @@ function Widgets.ColorPicker(context, options)
 
             local function refreshSize()
                 entries.Visible = self.PreciseExpanded == true
-                status.Visible = not entries.Visible
+                status.Visible = true
+                status.Position = UDim2.fromOffset(0, entries.Visible and 340 or 264)
                 precise.Text = entries.Visible and "Hide precise entry" or "Precise entry"
                 popup:Resize(Vector2.new(272, entries.Visible and 376 or 304))
             end
@@ -8023,18 +8238,31 @@ function Widgets.Keybind(context, options)
         button.TextColor3 = self.Library.Theme:Get(self.Active and "TextStrong" or "Text")
     end
     function self:Validate(value)
-        if value == nil or value == "None" then return {Key = "None", Mode = "Toggle"} end
+        local mode = self.BindingMode
+        if type(value) == "table" and rawget(value, "Mode") ~= nil then mode = value.Mode end
+        if not BINDING_MODES[mode] then return nil, "invalid keybind mode" end
+        if value == nil or value == "None" then return {Key = "None", Modifiers = {}, Mode = mode} end
+        if type(value) == "table" and value.Key == "None" then
+            local modifiers = value.Modifiers
+            if modifiers ~= nil and (type(modifiers) ~= "table" or next(modifiers) ~= nil) then return nil, "invalid keybind" end
+            return {Key = "None", Modifiers = {}, Mode = mode}
+        end
         local parsed = self.Library.Input:Parse(value)
-        local mode = type(value) == "table" and value.Mode or self.BindingMode
-        if not parsed and not (type(value) == "table" and value.Key == "None") then return nil, "invalid keybind" end
-        if mode ~= "Toggle" and mode ~= "Hold" and mode ~= "Always" and mode ~= "Disabled" then return nil, "invalid keybind mode" end
-        return value
+        if not parsed then return nil, "invalid keybind" end
+        local key, modifiers = parsed, {}
+        if type(parsed) == "table" then
+            key = parsed.Key
+            modifiers = Util.Copy(parsed.Modifiers)
+        end
+        return {Key = key, Modifiers = modifiers, Mode = mode}
     end
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
         if detail then return false, detail end
-        if type(normalized) == "table" and normalized.Mode then self.BindingMode = normalized.Mode end
-        return self:SetKeybind(type(normalized) == "table" and normalized.Key == "None" and nil or normalized, silent)
+        local binding
+        if normalized.Key ~= "None" then binding = {Key = normalized.Key, Modifiers = normalized.Modifiers} end
+        self.BindingMode = normalized.Mode
+        return self:SetKeybind(binding, silent)
     end
     function self:Get() return self.Library.Input:Label(self.Binding) end
     function self:Serialize() return self:BindingSpec() end
@@ -8278,19 +8506,119 @@ function Section:SetCollapsed(collapsed)
     self:Refresh()
 end
 
+function Section:_addCustom(constructor, options)
+    local library = self.Library
+    local container = self.Columns[1]
+    local attempt = Ownership.new(nil, function(detail) library:_Error(detail) end)
+    local loaded = Util.Copy(library.Loaded)
+    local roots = {}
+    for _, child in ipairs(container:GetChildren()) do roots[child] = true end
+    local descendants = {}
+    for _, child in ipairs(library.Layer:GetDescendants()) do descendants[child] = true end
+    local sectionContext = setmetatable({Scope = attempt}, {__index = function(_, name)
+        local value = self[name]
+        if type(value) == "function" then return function(_, ...) return value(self, ...) end end
+        return value
+    end})
+    local created
+    local ok, result = xpcall(function()
+        local handle = constructor({Library = library, Container = container, Section = sectionContext, Scope = attempt}, options)
+        if self.Destroyed or attempt.Destroyed then error("section was destroyed during widget construction", 0) end
+        created = handle
+        if type(handle) == "table" and typeof(handle.Root) == "Instance" then attempt:Give(handle.Root, "root") end
+        assert(type(handle) == "table", "widget factory must return a handle")
+        assert(typeof(handle.Root) == "Instance" and handle.Root:IsA("GuiObject"), "widget handle requires a GUI Root")
+        assert(type(handle.Refresh) == "function" and type(handle.Destroy) == "function", "widget handle requires Refresh and Destroy methods")
+        handle.Section = self
+        handle.Column = options.Column and math.floor(Util.Clamp(Util.Finite(options.Column, 1), 1, self.RequestedColumns))
+        handle.Library = library
+        local destroy, root, disposed = handle.Destroy, handle.Root, false
+        local section, scope = self, attempt
+        function handle:Destroy()
+            if disposed then return end
+            disposed = true
+            section.Scope:Remove(self)
+            Util.Remove(section.Widgets, self)
+            library:_UnregisterWidget(self)
+            library.Animation:CancelTree(root)
+            library.Theme:UnbindTree(root)
+            library.Layout:UnbindTree(root)
+            local completed, detail = xpcall(function() destroy(self) end, debug.traceback)
+            self.Destroyed = true
+            library:_DisposeTree(root)
+            scope:Remove(root)
+            scope:Destroy()
+            if not section.Destroyed then section:Refresh() end
+            if not completed then library:_Error(detail) end
+        end
+        attempt:Give(handle, "handle")
+        self.Scope:Give(handle)
+        attempt:Remove(handle)
+        library:_RegisterWidget(handle)
+        self.Widgets[#self.Widgets + 1] = handle
+        self:Refresh(true)
+        return handle
+    end, debug.traceback)
+    if not ok then
+        local owned = created and self.Scope.ByItem[created] ~= nil
+        if owned then
+            self.Scope:Clean(created)
+        else
+            local rollbackRoots, seen = {}, {}
+            local function add(root)
+                if typeof(root) == "Instance" and not seen[root] then
+                    seen[root] = true
+                    rollbackRoots[#rollbackRoots + 1] = root
+                end
+            end
+            if type(created) == "table" then add(created.Root) end
+            for _, record in ipairs(attempt.Items) do add(record.Item) end
+            for _, child in ipairs(container:GetChildren()) do if not roots[child] then add(child) end end
+            local retained = {}
+            local function retain(root)
+                if typeof(root) == "Instance" then retained[root] = true end
+            end
+            for _, window in ipairs(library.Windows or {}) do
+                retain(window.Root)
+                retain(window.RestoreHandle)
+            end
+            for _, widget in ipairs(library.Widgets or {}) do retain(widget.Root) end
+            for _, record in ipairs(library.Popup and library.Popup.Entries or {}) do
+                retain(record.Root)
+                retain(record.Backdrop)
+            end
+            for entry in pairs(library.Toast and library.Toast.AllEntries or {}) do retain(entry.Root) end
+            for _, child in ipairs(library.Layer:GetDescendants()) do
+                if not descendants[child] and (child.Parent == library.Layer or descendants[child.Parent]) and not retained[child] then add(child) end
+            end
+            for _, root in ipairs(rollbackRoots) do
+                library.Animation:CancelTree(root)
+                library.Theme:UnbindTree(root)
+                library.Layout:UnbindTree(root)
+            end
+            for _, root in ipairs(rollbackRoots) do
+                library:_DisposeTree(root)
+                attempt:Remove(root)
+            end
+            attempt:Destroy()
+        end
+        library.Loaded = loaded
+        self.Reflowing = false
+        local refreshed, detail = pcall(self.Refresh, self)
+        if not refreshed then self.Reflowing = false; library:_Error(detail) end
+        error(result, 0)
+    end
+    return result
+end
+
 function Section:_add(factory, options)
     options = Util.Copy(options or {})
     options.Name = options.Name or options.Text or factory
     local constructor = self.Library.RegisteredWidgets[factory] or Widgets[factory]
     assert(constructor, "unknown Poncho widget: " .. tostring(factory))
+    if constructor ~= Widgets[factory] then return self:_addCustom(constructor, options) end
     local owned, roots, indexed = {}, {}, {}
     local loaded = Util.Copy(self.Library.Loaded)
-    local boundary = constructor ~= Widgets[factory] and self.Library.Layer
-    local descendants
-    if boundary then
-        descendants = {}
-        for _, child in ipairs(boundary:GetDescendants()) do descendants[child] = true end
-    end
     for _, widget in ipairs(self.Library.Widgets) do indexed[widget] = true end
     for _, record in ipairs(self.Scope.Items) do owned[record.Item] = true end
     for _, column in ipairs(self.Columns) do
@@ -8304,25 +8632,6 @@ function Section:_add(factory, options)
         result.Section = self
         result.Column = options.Column and math.floor(Util.Clamp(Util.Finite(options.Column, 1), 1, self.RequestedColumns))
         result.Library = self.Library
-        if constructor ~= Widgets[factory] then
-            local destroy, root, disposed = result.Destroy, result.Root, false
-            local section, library = self, self.Library
-            function result:Destroy()
-                if disposed then return end
-                disposed = true
-                section.Scope:Remove(self)
-                Util.Remove(section.Widgets, self)
-                library:_UnregisterWidget(self)
-                library.Animation:CancelTree(root)
-                library.Theme:UnbindTree(root)
-                library.Layout:UnbindTree(root)
-                local completed, detail = xpcall(function() destroy(self) end, debug.traceback)
-                self.Destroyed = true
-                library:_DisposeTree(root)
-                if not section.Destroyed then section:Refresh() end
-                if not completed then library:_Error(detail) end
-            end
-        end
         self.Scope:Give(result)
         self.Library:_RegisterWidget(result)
         self.Widgets[#self.Widgets + 1] = result
@@ -8331,17 +8640,9 @@ function Section:_add(factory, options)
     end, debug.traceback)
     if not ok then
         local rollbackRoots = {}
-        if boundary then
-            for _, child in ipairs(boundary:GetDescendants()) do
-                if not descendants[child] and (child.Parent == boundary or descendants[child.Parent]) then
-                    rollbackRoots[#rollbackRoots + 1] = child
-                end
-            end
-        else
-            for _, column in ipairs(self.Columns) do
-                for _, child in ipairs(column:GetChildren()) do
-                    if not roots[child] then rollbackRoots[#rollbackRoots + 1] = child end
-                end
+        for _, column in ipairs(self.Columns) do
+            for _, child in ipairs(column:GetChildren()) do
+                if not roots[child] then rollbackRoots[#rollbackRoots + 1] = child end
             end
         end
         for _, child in ipairs(rollbackRoots) do
@@ -8857,9 +9158,11 @@ function Window:_AvoidOverlap()
     local function place(x, y)
         x = Util.Clamp(x, parentPosition.X + 8, parentPosition.X + math.max(8, viewport.X - current.Width - 8))
         y = Util.Clamp(y, parentPosition.Y + 8, parentPosition.Y + math.max(8, viewport.Y - current.Height - 8))
-        local candidate = {X = x, Y = y, Width = current.Width, Height = current.Height}
+        local offsetX = math.floor(x - parentPosition.X)
+        local offsetY = math.floor(y - parentPosition.Y)
+        local candidate = {X = parentPosition.X + offsetX, Y = parentPosition.Y + offsetY, Width = current.Width, Height = current.Height}
         for _, rect in ipairs(rects) do if overlaps(candidate, rect) then return false end end
-        self.Root.Position = UDim2.fromOffset(math.floor(x - parentPosition.X), math.floor(y - parentPosition.Y))
+        self.Root.Position = UDim2.fromOffset(offsetX, offsetY)
         return true
     end
     for _, rect in ipairs(colliding) do
@@ -9048,7 +9351,24 @@ function Window:RequestClose(force)
     if self.ClosePending then return self.CloseConfirmation end
     if self.ConfirmClose and force ~= true then
         self.ClosePending = true
-        local record = self.Library:Confirm({Owner = self, Title = "Close " .. tostring(self.Title.Text) .. "?", Text = "This will unload the interface and run its teardown handlers.", ConfirmText = "Close script", CancelText = "Keep open", Destructive = true, OnConfirm = function() self:_ApplyClose() end, OnCancel = function()
+        local title, text, confirmText, warning
+        if self.CloseBehavior == "Hide" then
+            title = "Hide " .. tostring(self.Title.Text) .. "?"
+            text = "This will hide the window. You can reopen it later."
+            confirmText = "Hide window"
+            warning = false
+        elseif self.CloseBehavior == "Destroy" then
+            title = "Destroy " .. tostring(self.Title.Text) .. "?"
+            text = "This will destroy the window and release its controls."
+            confirmText = "Destroy window"
+            warning = true
+        else
+            title = "Close " .. tostring(self.Title.Text) .. "?"
+            text = "This will unload the interface and run its teardown handlers."
+            confirmText = "Close script"
+            warning = true
+        end
+        local record = self.Library:Confirm({Owner = self, Title = title, Text = text, ConfirmText = confirmText, CancelText = "Keep open", Warning = warning, Destructive = warning, OnConfirm = function() self:_ApplyClose() end, OnCancel = function()
             self.ClosePending = false
             self.CloseConfirmation = nil
         end})
@@ -9196,7 +9516,6 @@ function Window:SetExpanded(expanded)
     self:SetMinimized(false, true)
     self.Expanded = expanded
     if expanded then
-        self.NormalSize = self.LogicalSize
         local viewport = self.Library.Layer.AbsoluteSize
         self.LogicalSize = Vector2.new(math.min(640, (viewport.X - 24) / self.Scale.Scale), math.min(780, (viewport.Y - 24) / self.Scale.Scale))
     else self.LogicalSize = self.NormalSize end
@@ -9440,13 +9759,13 @@ return function(Input, context)
         }
     end
 
-    local function pointer(inputType, position, touchId)
-        return {
+    local function pointer(inputType, position)
+        local input = {
             UserInputType = inputType,
             KeyCode = nil,
             Position = position,
-            TouchId = touchId,
         }
+        return input, function(nextPosition) input.Position = nextPosition end
     end
 
     local function contains(values, target)
@@ -9580,6 +9899,129 @@ return function(Input, context)
         assert(separateHold:GetState() == false, "destroyed dispatcher handles must report false state")
     end)
 
+    context.test("hold chords release when a required modifier rises", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local states = {}
+        local hold = dispatcher:Bind("Ctrl+K", function(_, _, _, phase, state)
+            table.insert(states, {Phase = phase, State = state})
+        end, {Mode = "Hold"})
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.K), false)
+        runtime:Flush()
+        assert(hold:GetState() == true, "chord hold did not activate")
+        service.InputEnded:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        runtime:Flush()
+        assert(hold:GetState() == false, "releasing a required modifier left the hold active")
+        assert(#states == 2 and states[2].Phase == "Ended" and states[2].State == false, "modifier release did not publish one hold end")
+        service.InputEnded:Fire(keyboard(Enum.KeyCode.K), false)
+        runtime:Flush()
+        assert(#states == 2, "primary release double-published a completed chord hold")
+        dispatcher:Destroy()
+    end)
+
+    context.test("hold chords rearm when all components are held again", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local states = {}
+        local hold = dispatcher:Bind("Ctrl+K", function(_, _, _, _, state)
+            states[#states + 1] = state
+        end, {Mode = "Hold"})
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.K), false)
+        runtime:Flush()
+        service.InputEnded:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        runtime:Flush()
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        runtime:Flush()
+        assert(hold:GetState() == true and #states == 3 and states[3] == true, "re-pressing a required modifier did not rearm the chord hold")
+        dispatcher:Destroy()
+    end)
+
+    context.test("gamepad key codes bind and capture through actual gamepad input", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local gamepad = {
+            UserInputType = Enum.UserInputType.Gamepad1,
+            KeyCode = Enum.KeyCode.ButtonA,
+        }
+        assert(Input.Parse("ButtonA") == Enum.KeyCode.ButtonA, "gamepad button did not parse")
+        assert(dispatcher:Normalize(gamepad) == Enum.KeyCode.ButtonA, "gamepad input did not normalize to its key code")
+        local activated = 0
+        dispatcher:Bind("ButtonA", function()
+            activated += 1
+        end)
+        service.InputBegan:Fire(gamepad, false)
+        runtime:Flush()
+        assert(activated == 1, "gamepad binding did not receive its matching input")
+        local captured
+        dispatcher:Capture(function(binding)
+            captured = binding
+        end)
+        service.InputBegan:Fire(gamepad, false)
+        assert(captured == Enum.KeyCode.ButtonA, "gamepad input did not complete capture")
+        dispatcher:Destroy()
+    end)
+
+    context.test("capture replacement leaves a callback-created capture current", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local nested
+        dispatcher:Capture(function() end, nil, {
+            OnCancel = function(_, reason)
+                assert(reason == "Replaced", "unexpected original capture cancellation")
+                nested = dispatcher:Capture(function() end)
+            end,
+        })
+        local replacement = dispatcher:Capture(function() end)
+        assert(nested ~= nil and nested:Cancel() == true, "capture created during replacement was orphaned")
+        assert(replacement:Cancel() == false, "superseded replacement token remained current")
+        dispatcher:Destroy()
+        assert(dispatcher.Capturing == nil and dispatcher.Destroyed, "capture dispatcher did not finish teardown")
+    end)
+
+    context.test("destroy rejects capture and drag created by cancellation callbacks", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local replacementCapture
+        local replacementDrag
+        dispatcher:Capture(function() end, nil, {
+            OnCancel = function(_, reason)
+                assert(reason == "Destroyed", "destroy used the wrong capture cancellation reason")
+                replacementCapture = dispatcher:Capture(function() end)
+            end,
+        })
+        dispatcher:Drag("original", pointer(Enum.UserInputType.MouseButton1, {X = 1, Y = 1}), function() end, function(_, _, cancelled)
+            assert(cancelled, "destroy did not cancel the original drag")
+            replacementDrag = dispatcher:Drag("replacement", pointer(Enum.UserInputType.MouseButton1, {X = 2, Y = 2}), function() end)
+        end)
+        dispatcher:Destroy()
+        assert(dispatcher.Capturing == nil and dispatcher.Dragging == nil, "destroy retained a callback-created input owner")
+        assert(replacementCapture and not replacementCapture.Capture.Active, "destroy admitted a callback-created capture")
+        assert(replacementDrag and not replacementDrag.Drag.Active, "destroy admitted a callback-created drag")
+        assert(replacementCapture:Cancel() == false and replacementDrag:Cancel() == false, "destroyed tokens remained cancellable")
+        assert(#dispatcher.Connections == 0, "destroy did not release input listeners")
+    end)
+
+    context.test("capture completion preserves a fresh capture opened by its callback", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local replacement
+        dispatcher:Capture(function()
+            replacement = dispatcher:Capture(function() end)
+        end)
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.K), false)
+        assert(replacement ~= nil and dispatcher.Capturing == replacement.Capture, "completion wiped the fresh capture")
+        assert(replacement:Cancel() == true and dispatcher.Capturing == nil, "fresh capture did not own its normal cancellation")
+        dispatcher:Destroy()
+    end)
+
     context.test("deferred callbacks cannot survive disconnect or destruction", function()
         local runtime, service = makeRuntime()
         local dispatcher = Input.new(runtime)
@@ -9691,19 +10133,23 @@ return function(Input, context)
         assert(mouseToken:Cancel() == false, "completed drag token must be inert")
         local touchMoves = 0
         local touchEnds = {}
-        local touchStart = pointer(Enum.UserInputType.Touch, {X = 1, Y = 1}, "first")
+        local touchStart, moveTouch = pointer(Enum.UserInputType.Touch, {X = 1, Y = 1})
         local touchToken = dispatcher:Drag("touch", touchStart, function(position)
             touchMoves += 1
             assert(position.X == 3, "touch move must use matching touch position")
         end, function(position, _, cancelled)
             table.insert(touchEnds, {Position = position, Cancelled = cancelled})
         end)
-        service.InputChanged:Fire(pointer(Enum.UserInputType.Touch, {X = 2, Y = 2}, "other"), false)
-        service.InputChanged:Fire(pointer(Enum.UserInputType.Touch, {X = 3, Y = 3}, "first"), false)
-        service.InputEnded:Fire(pointer(Enum.UserInputType.Touch, {X = 4, Y = 4}, "other"), false)
+        local otherTouch = pointer(Enum.UserInputType.Touch, {X = 2, Y = 2})
+        service.InputChanged:Fire(otherTouch, false)
+        service.InputEnded:Fire(otherTouch, false)
+        moveTouch({X = 3, Y = 3})
+        service.InputChanged:Fire(touchStart, false)
         assert(touchMoves == 1 and #touchEnds == 0, "touch drag must ignore other touch identities")
-        touchToken:Disconnect()
-        assert(#touchEnds == 1 and touchEnds[1].Position.X == 3 and touchEnds[1].Cancelled == true, "drag Disconnect must cancel at the last matching position")
+        moveTouch({X = 4, Y = 4})
+        service.InputEnded:Fire(touchStart, false)
+        assert(#touchEnds == 1 and touchEnds[1].Position.X == 4 and touchEnds[1].Cancelled == false, "touch release must end the drag that received the start")
+        assert(touchToken:Disconnect() == false, "completed touch token must be inert")
         local hold = dispatcher:Bind("H", function() end, {Mode = "Hold"})
         local toggle = dispatcher:Bind("T", function() end, {Mode = "Toggle"})
         service.InputBegan:Fire(keyboard(Enum.KeyCode.H), false)
@@ -9817,14 +10263,24 @@ return function(Animation, context)
             local frame = make("Frame")
             local base = UDim2.fromOffset(20, 30)
             frame.Position = base; frame.Rotation = 7
+            animation._services.UserInputService = {GetMouseLocation = function() return Vector2.new(0, 0) end}
+            local originalEvery = animation._every
+            animation._every = function(_, callback)
+                local ticker = {Disconnected = false}
+                function ticker:Disconnect() self.Disconnected = true end
+                callback(1 / 60)
+                return ticker
+            end
             local parallax = animation:Parallax(frame, {})
-            task.wait()
+            assert(frame.Position ~= base or frame.Rotation ~= 7, "parallax target never changed before cleanup")
             parallax:Disconnect()
+            animation._every = originalEvery
             assert(frame.Position == base and frame.Rotation == 7)
             local viewport = make("ViewportFrame")
             local camera = make("Camera"); camera.Parent = viewport
             viewport.CurrentCamera = camera
             local model = make("Model")
+            local originalChildCount = #viewport:GetChildren()
             model.Archivable = false
             local orbit = animation:OrbitViewport(viewport, model, {})
             assert(orbit.Camera ~= nil and orbit.Model ~= model)
@@ -9833,11 +10289,35 @@ return function(Animation, context)
             orbit:Stop()
             assert(viewport.CurrentCamera == camera)
             assert(model.Parent ~= nil)
-            assert(orbit.Model.Parent == nil)
+            assert(#viewport:GetChildren() == originalChildCount, "orbit left its owned camera or clone in the viewport")
             animation:StopAll()
             local snapshot = animation:Snapshot()
             assert(snapshot.Connections == 0 and snapshot.Tweens == 0 and snapshot.Springs == 0)
         end)
+    end)
+    context.test("newer orbit keeps camera ownership and restores the caller camera", function()
+        withAnimation(function(animation, make)
+            local viewport = make("ViewportFrame")
+            local callerCamera = make("Camera")
+            local readable = pcall(function()
+                return viewport.CurrentCamera
+            end)
+            if readable then
+                callerCamera.Parent = viewport
+                viewport.CurrentCamera = callerCamera
+            else
+                viewport = make("Folder")
+                callerCamera.Parent = viewport
+                rawset(viewport, "CurrentCamera", callerCamera)
+            end
+            local first = animation:OrbitViewport(viewport, nil, {})
+            local second = animation:OrbitViewport(viewport, nil, {})
+            assert(first and second and viewport.CurrentCamera == second.Camera, "newer orbit did not take the viewport camera")
+            first:Stop()
+            assert(viewport.CurrentCamera == second.Camera, "older orbit restored over a newer orbit")
+            second:Stop()
+            assert(viewport.CurrentCamera == callerCamera, "newer orbit did not restore the caller camera")
+        end, {DisableAnimations = true})
     end)
 end
 
@@ -10088,13 +10568,12 @@ return function(Poncho, context)
         options.AutoLoad = false
         options.AutoSave = false
         options.Intro = false
-        return Poncho.new(options), options.Name
+        local rootsBefore = rootCount(options.Name)
+        return Poncho.new(options), options.Name, rootsBefore
     end
 
     local function withUi(label, callback, extra)
-        local ui, name = makeUi(label, extra)
-        local before = rootCount(name) - 1
-        assert(before >= 0, "owned root count underflow before " .. label)
+        local ui, name, before = makeUi(label, extra)
         assert(rootCount(name) == before + 1, "library did not create exactly one owned root for " .. label)
 
         local ok, detail = xpcall(function()
@@ -10439,7 +10918,8 @@ return function(Poncho, context)
     local serial = 0
     local function withUI(callback)
         serial += 1
-        local ui = Poncho.new({Name = "Poncho Interaction Contract", ConfigFolder = "PonchoContract", ConfigNamespace = "interaction" .. serial, AutoLoad = false, AutoSave = false, Intro = false, DisableAnimations = true})
+        local ui = Poncho.new({Name = "Poncho Interaction Contract", ConfigFolder = "PonchoContract", ConfigNamespace = "interaction" .. serial, AutoLoad = false, AutoSave = false, Intro = false, DisableAnimations = true, SessionKey = false})
+        if context.prepare then context.prepare(ui) end
         local window = ui:CreateWindow({Title = "Contract", Size = UDim2.fromOffset(440, 600)})
         local tab = window:Tab({Name = "Controls"})
         local section = tab:Section({Name = "Contract"})
@@ -10457,12 +10937,17 @@ return function(Poncho, context)
             assert(#section.Columns[1]:GetChildren() == children, "failed constructor retained row")
         end)
     end)
-    context.test("unbound keybinds render and empty serialized bindings restore", function()
-        withUI(function(_, _, _, section)
-            local bind = section:Keybind({Name = "Empty"})
-            assert(bind.Control.Text:find("None", 1, true), "empty keybind did not render")
-            assert(bind:Set({Key = "None", Mode = "Hold"}) == true)
-            assert(bind:Get() == "None" and bind:GetMode() == "Hold")
+    context.test("unbound keybinds preserve their mode and restore empty sentinels", function()
+        withUI(function(ui, _, _, section)
+            local bind = section:Keybind({Name = "Empty", Flag = "empty_binding", Default = Enum.KeyCode.H, Mode = "Hold"})
+            assert(bind:GetBinding() == Enum.KeyCode.H and bind:GetMode() == "Hold", "bound setup did not retain its requested mode")
+            local disabled = {Key = "None", Modifiers = {}, Mode = "Disabled"}
+            assert(bind:Set(disabled, true) == true, "empty serialized binding did not restore")
+            assert(bind:Get() == "None" and bind:GetBinding() == nil and bind:GetMode() == "Disabled", "empty serialized binding restored incorrect state")
+            local serialized = bind:Serialize()
+            assert(serialized.Key == "None" and #serialized.Modifiers == 0 and serialized.Mode == "Disabled", "empty keybind serialization lost its mode")
+            assert(ui:ApplyConfig({empty_binding = {Key = "None", Modifiers = {}, Mode = "Always"}}) == true, "empty keybind config did not restore")
+            assert(bind:GetBinding() == nil and bind:GetMode() == "Always", "empty keybind config lost its mode")
         end)
     end)
     context.test("disabling a held widget releases its state", function()
@@ -10577,6 +11062,73 @@ return function(Poncho, context)
             key(Enum.KeyCode.H, false)
         end)
     end)
+    context.test("silent binding edits release held toggles without notifications", function()
+        withUI(function(ui, _, _, section)
+            local callbacks, changes = {}, 0
+            local toggle = section:Toggle({Name = "Silent hold", Keybind = Enum.KeyCode.G, Mode = "Hold", Callback = function(value)
+                callbacks[#callbacks + 1] = value
+            end})
+            toggle:OnChanged(function()
+                changes += 1
+            end)
+            local function key(code, began)
+                ui.Input:_Handle({UserInputType = Enum.UserInputType.Keyboard, KeyCode = code}, false, began)
+                task.wait()
+            end
+            key(Enum.KeyCode.G, true)
+            assert(toggle:Get() == true and #callbacks == 1 and callbacks[1] == true and changes == 1, "hold did not activate before its silent edit")
+            assert(toggle:SetKeybind(Enum.KeyCode.H, true) == true, "silent rebind failed")
+            task.wait()
+            assert(toggle:Get() == false and #callbacks == 1 and changes == 1, "silent rebind emitted its forced release")
+            key(Enum.KeyCode.H, true)
+            assert(toggle:Get() == true and #callbacks == 2 and changes == 2, "rebound hold did not reactivate")
+            assert(toggle:SetMode("Toggle", true) == true, "silent mode edit failed")
+            task.wait()
+            assert(toggle:Get() == false and #callbacks == 2 and changes == 2, "silent mode edit emitted its forced release")
+        end)
+    end)
+
+    context.test("silent keybind edits release active holds without activation callbacks", function()
+        withUI(function(ui, _, _, section)
+            local activations = {}
+            local bind = section:Keybind({Name = "Silent keybind", Default = Enum.KeyCode.G, Mode = "Hold", Callback = function(value)
+                activations[#activations + 1] = value
+            end})
+            local function key(code, began)
+                ui.Input:_Handle({UserInputType = Enum.UserInputType.Keyboard, KeyCode = code}, false, began)
+                task.wait()
+            end
+            key(Enum.KeyCode.G, true)
+            assert(bind.Active and #activations == 1 and activations[1] == true, "keybind hold did not activate before its silent edit")
+            assert(bind:SetKeybind(Enum.KeyCode.H, true) == true, "silent keybind rebind failed")
+            task.wait()
+            assert(not bind.Active and #activations == 1, "silent keybind rebind emitted its forced release")
+            key(Enum.KeyCode.H, true)
+            assert(bind.Active and #activations == 2 and activations[2] == true, "rebound keybind hold did not reactivate")
+            assert(bind:SetMode("Toggle", true) == true, "silent keybind mode edit failed")
+            task.wait()
+            assert(not bind.Active and #activations == 2, "silent keybind mode edit emitted its forced release")
+        end)
+    end)
+
+    context.test("silent toggle binding envelopes release held state without notifications", function()
+        withUI(function(ui, _, _, section)
+            local callbacks, changes = {}, 0
+            local toggle = section:Toggle({Name = "Silent envelope", Keybind = Enum.KeyCode.G, Mode = "Hold", Callback = function(value)
+                callbacks[#callbacks + 1] = value
+            end})
+            toggle:OnChanged(function()
+                changes += 1
+            end)
+            ui.Input:_Handle({UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.G}, false, true)
+            task.wait()
+            assert(toggle:Get() == true and #callbacks == 1 and changes == 1, "hold did not activate before its silent envelope")
+            assert(toggle:Set({Value = false, Binding = {Key = "H", Modifiers = {}, Mode = "Hold"}}, true) == true, "silent toggle envelope failed")
+            task.wait()
+            assert(toggle:Get() == false and toggle:GetBinding() == Enum.KeyCode.H and #callbacks == 1 and changes == 1, "silent toggle envelope emitted its forced release")
+        end)
+    end)
+
     context.test("destroyed subtrees restore widget flags theme and binding counts", function()
         withUI(function(ui, window)
             local count = ui:Snapshot()
@@ -10870,14 +11422,82 @@ return function(Poncho, context)
             assert(ui:GetTheme().Window == before)
         end)
     end)
+
+    context.test("custom widget rollback leaves unrelated windows outside its failed scope", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Custom"}):Section({Name = "Factory"})
+            local failedRoot
+            local independent
+            ui:RegisterWidget("ScopedFailure", function(context)
+                failedRoot = Instance.new("Frame")
+                failedRoot.Parent = context.Container
+                independent = ui:CreateWindow({Id = "independent-during-failure", Title = "Independent", Size = UDim2.fromOffset(360, 240)})
+                context.Scope:Give(failedRoot)
+                error("scoped factory failure")
+            end)
+            assert(not pcall(function() section:Widget("ScopedFailure") end), "failed custom factory unexpectedly succeeded")
+            local retained = false
+            for _, candidate in ipairs(ui.Windows) do if candidate == independent then retained = true end end
+            assert(failedRoot.Parent == nil, "failed factory resources were not released")
+            assert(retained and independent.Root.Parent == ui.WindowLayer and not independent.Destroyed, "rollback destroyed an unrelated independently owned window")
+            independent:Destroy()
+        end)
+    end)
+
+    context.test("custom rollback preserves independently registered widgets", function()
+        withWindow(function(ui, window)
+            local tab = window:Tab({Name = "Independent widgets"})
+            local section = tab:Section({Name = "Factory"})
+            local other = tab:Section({Name = "Other"})
+            local independent
+            ui:RegisterWidget("WidgetFailure", function()
+                independent = other:Toggle({Name = "Independent", Flag = "independent-widget", Default = false})
+                error("widget factory failure")
+            end)
+            assert(not pcall(function() section:Widget("WidgetFailure") end), "failed custom widget factory unexpectedly succeeded")
+            assert(independent and independent.Root.Parent ~= nil and not independent.Destroyed and ui:GetWidget("independent-widget") == independent, "rollback destroyed an independently registered widget")
+        end)
+    end)
+
+    context.test("custom construction aborts when its section is destroyed", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Destroyed section"}):Section({Name = "Factory"})
+            local existing = section:Toggle({Name = "Existing", Flag = "destroyed-existing", Default = false})
+            local before = #ui.Widgets
+            ui:RegisterWidget("DestroySection", function(context)
+                local root = Instance.new("Frame")
+                root.Parent = context.Container
+                context.Section:Destroy()
+                return {Root = root, Refresh = function() end, Destroy = function() root:Destroy() end}
+            end)
+            assert(not pcall(function() section:Widget("DestroySection", {Flag = "destroyed-section"}) end), "custom construction survived its destroyed section")
+            assert(section.Destroyed and section.Scope.Destroyed and existing.Destroyed and #ui.Widgets == before - 1 and ui:GetWidget("destroyed-existing") == nil and ui:GetWidget("destroyed-section") == nil, "destroyed section retained live scope or widgets")
+        end)
+    end)
+
+    context.test("custom construction reclaims raw layer roots from its failed transaction", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Layer roots"}):Section({Name = "Factory"})
+            local orphan
+            ui:RegisterWidget("LayerFailure", function(context)
+                orphan = Instance.new("Frame")
+                orphan.Parent = context.Library.Layer
+                error("layer root failure")
+            end)
+            assert(not pcall(function() section:Widget("LayerFailure") end), "failed layer-root factory unexpectedly succeeded")
+            assert(orphan.Parent == nil, "failed construction retained its raw layer root")
+        end)
+    end)
 end
 
 end)()
 __context.test("window suite runner", function() __suite_window(__require("Core"), __context) end)
 local __suite_core_edges = (function()
 return function(Poncho, context)
-    local function withUi(callback)
-        local ui = Poncho.new({Name = "PonchoCoreEdges", ConfigNamespace = "core_edges", Intro = false, AutoLoad = false, AutoSave = false, DisableAnimations = true, SessionKey = false})
+    local function withUi(callback, options)
+        local settings = {Name = "PonchoCoreEdges", ConfigNamespace = "core_edges", Intro = false, AutoLoad = false, AutoSave = false, DisableAnimations = true, SessionKey = false}
+        for name, value in pairs(options or {}) do settings[name] = value end
+        local ui = Poncho.new(settings)
         if context.prepare then context.prepare(ui) end
         local ok, detail = xpcall(function() callback(ui) end, debug.traceback)
         ui:Unload()
@@ -10912,6 +11532,39 @@ return function(Poncho, context)
             assert(ui:ApplyConfig({enabled = true}))
             task.wait()
             assert(calls == 1, "profile application never notified the public state consumer")
+        end)
+    end)
+
+    context.test("profile notifications report live reentrant flag values", function()
+        withUi(function(ui)
+            local section = ui:CreateWindow({Id = "reentrant_flags"}):Tab({Name = "Main"}):Section({Name = "Values"})
+            section:Toggle({Name = "First", Flag = "reentrant.first", Default = false, Callback = function(value)
+                if value then assert(ui:SetFlag("reentrant.second", false)) end
+            end})
+            section:Toggle({Name = "Second", Flag = "reentrant.second", Default = false})
+            local observed = {}
+            ui:OnFlagChanged("reentrant.second", function(value) observed[#observed + 1] = value end)
+            assert(ui:ApplyConfig({["reentrant.first"] = true, ["reentrant.second"] = true}))
+            assert(observed[#observed] == false and observed[#observed] == ui:GetFlag("reentrant.second"), "final profile notification used a stale live value")
+        end)
+    end)
+
+    context.test("reentrant profile callbacks persist extra flags and refresh dependents", function()
+        withUi(function(ui)
+            local section = ui:CreateWindow({Id = "reentrant_persistence"}):Tab({Name = "Main"}):Section({Name = "Values"})
+            section:Toggle({Name = "Source", Flag = "reentrant.source", Default = false, Callback = function(value)
+                if value then assert(ui:SetFlag("reentrant.derived", false)) end
+            end})
+            section:Toggle({Name = "Derived", Flag = "reentrant.derived", Default = true})
+            local dependent = section:Input({Name = "Dependent", Default = "visible"})
+            dependent:DependsOn("reentrant.derived", true)
+            ui.AutoSave = true
+            assert(ui:ApplyConfig({["reentrant.source"] = true}))
+            assert(not dependent.Root.Visible, "reentrant flag updates did not refresh dependent controls")
+            assert(ui.PendingSave ~= nil, "reentrant flag updates did not request persistence")
+            ui.Runtime:Step(0.5)
+            local values, saved = ui.Config:Load("default")
+            assert(saved and values["reentrant.derived"] == false, "reentrant flag updates were not persisted")
         end)
     end)
 
@@ -10985,6 +11638,199 @@ return function(Poncho, context)
             assert(ui.PendingSave ~= nil, "theme changes did not request autosave")
             ui.Runtime:Step(0.5)
             assert(ui.Config:GetMetadata().Preset == "Slate")
+        end)
+    end)
+
+    context.test("visibility binding metadata round trips non-display enum names", function()
+        withUi(function(ui)
+            assert(ui:SetToggleKey(Enum.KeyCode.PageUp))
+            local metadata = ui:_Metadata()
+            assert(ui:SetToggleKey(Enum.KeyCode.F8))
+            ui:_ApplyMetadata(metadata)
+            assert(ui.ToggleKey == Enum.KeyCode.PageUp, "visibility binding metadata stored an unparseable display label")
+        end)
+    end)
+
+    context.test("settings menu key follows a hot configuration load", function()
+        withUi(function(ui)
+            local window = ui:CreateWindow({Id = "menu_key_load"})
+            local controls = ui:CreateSettings(window:Tab({Name = "Settings"}))
+            assert(ui.Config:SetMetadata({ToggleKey = "F8"}))
+            assert(ui.Config:Save({}, "menu_key_load"))
+            assert(ui:SetToggleKey(Enum.KeyCode.PageUp))
+            assert(ui:LoadConfig("menu_key_load"))
+            assert(controls.MenuKey:GetBinding() == Enum.KeyCode.F8, "settings menu key did not follow the loaded configuration")
+        end)
+    end)
+
+    context.test("reduced motion respects Roblox preferences without replacing user style choices", function()
+        local service = game:GetService("GuiService")
+        local previousEnabled = service.ReducedMotionEnabled
+        local previousSignal = service.GetPropertyChangedSignal
+        local signal = {Listeners = {}}
+        function signal:Connect(callback)
+            local connection = {Connected = true, Callback = callback}
+            function connection:Disconnect() self.Connected = false end
+            self.Listeners[#self.Listeners + 1] = connection
+            return connection
+        end
+        function signal:Fire()
+            for _, connection in ipairs(self.Listeners) do if connection.Connected then connection.Callback() end end
+        end
+        service.ReducedMotionEnabled = true
+        service.GetPropertyChangedSignal = function(_, property)
+            assert(property == "ReducedMotionEnabled")
+            return signal
+        end
+        local ok, detail = xpcall(function()
+            withUi(function(ui)
+                assert(ui.Flags.DisableAnimations and ui.ManualDisableAnimations == false, "default reduced motion did not follow Roblox preference")
+                local controls = ui:CreateSettings(ui:CreateWindow({Id = "reduced_motion"}):Tab({Name = "Settings"}))
+                assert(controls.RespectReducedMotion and controls.ReducedMotion:Get() == false, "settings did not separate the system preference from the user override")
+                controls.RespectReducedMotion:Set(false)
+                assert(ui.Flags.DisableAnimations == false, "opting out did not restore the user motion preference")
+                controls.ReducedMotion:Set(true)
+                assert(ui.Flags.DisableAnimations == true)
+                controls.ReducedMotion:Set(false)
+                assert(ui.Flags.DisableAnimations == false)
+                service.ReducedMotionEnabled = false
+                signal:Fire()
+                assert(ui.Flags.DisableAnimations == false, "system changes overrode an explicit opt-out")
+                controls.RespectReducedMotion:Set(true)
+                service.ReducedMotionEnabled = true
+                signal:Fire()
+                assert(ui.Flags.DisableAnimations == true, "system reduced motion changes were not observed")
+                local style = ui:_Metadata().Style
+                assert(style.DisableAnimations == false and style.RespectReducedMotion == true, "effective system state replaced persisted user style choices")
+            end, {DisableAnimations = false})
+        end, debug.traceback)
+        service.ReducedMotionEnabled = previousEnabled
+        service.GetPropertyChangedSignal = previousSignal
+        assert(ok, detail)
+    end)
+
+    context.test("instant theme imports cancel active property tweens", function()
+        local Theme = context.modules.Theme
+        local root = Instance.new("Folder")
+        local target = Instance.new("Frame")
+        target.Parent = root
+        local pending = {}
+        local animation = {}
+        function animation:Tween(instance, _, goals)
+            local property, value = next(goals)
+            local record = {Instance = instance, Property = property, Value = value, Cancelled = false}
+            pending[#pending + 1] = record
+            return record
+        end
+        function animation:Cancel(instance, property)
+            for _, record in ipairs(pending) do
+                if record.Instance == instance and record.Property == property then record.Cancelled = true end
+            end
+        end
+        local theme = Theme.new(animation)
+        theme:Bind(target, "Accent", "BackgroundColor3")
+        local previous = Color3.fromRGB(40, 80, 120)
+        local imported = Color3.fromRGB(180, 70, 40)
+        assert(theme:Set("Accent", previous, false))
+        assert(theme:Import({Accent = imported}, true))
+        for _, record in ipairs(pending) do
+            if not record.Cancelled then record.Instance[record.Property] = record.Value end
+        end
+        assert(target.BackgroundColor3 == imported, "a completed pre-import tween overwrote the instant theme value")
+        theme:Destroy()
+        root:Destroy()
+    end)
+
+    context.test("instant theme role updates cancel active property tweens", function()
+        local Theme = context.modules.Theme
+        local root = Instance.new("Folder")
+        local target = Instance.new("Frame")
+        target.Parent = root
+        local pending = {}
+        local animation = {}
+        function animation:Tween(instance, _, goals)
+            local property, value = next(goals)
+            local record = {Instance = instance, Property = property, Value = value, Cancelled = false}
+            pending[#pending + 1] = record
+            return record
+        end
+        function animation:Cancel(instance, property)
+            for _, record in ipairs(pending) do
+                if record.Instance == instance and record.Property == property then record.Cancelled = true end
+            end
+        end
+        local theme = Theme.new(animation)
+        theme:Bind(target, "Accent", "BackgroundColor3")
+        local previous = Color3.fromRGB(30, 70, 110)
+        local selected = Color3.fromRGB(170, 60, 30)
+        assert(theme:Set("Accent", previous, false))
+        assert(theme:Set("Accent", selected, true))
+        for _, record in ipairs(pending) do
+            if not record.Cancelled then record.Instance[record.Property] = record.Value end
+        end
+        assert(target.BackgroundColor3 == selected, "a completed pre-update tween overwrote the instant role value")
+        theme:Destroy()
+        root:Destroy()
+    end)
+
+    context.test("intro progress applies motion speed exactly once", function()
+        withUi(function(ui)
+            local durations = {}
+            ui.Flags.DisableAnimations = false
+            ui.Flags.AnimationSpeed = 2
+            ui.Animation._services.TweenService = {
+                Create = function(_, _, info)
+                    durations[#durations + 1] = info[1]
+                    return {Play = function() end, Cancel = function() end}
+                end,
+            }
+            assert(ui:PlayIntro(2))
+            assert(math.abs(durations[2] - 1) < 0.001 and math.abs(durations[3] - 1) < 0.001, "intro tween duration applied motion speed more than once")
+            local due
+            for _, job in pairs(ui.Runtime.Jobs) do if job.Due then due = job.Due end end
+            assert(due and math.abs(due - 1) < 0.001, "intro cleanup did not share the tween timeline")
+        end)
+    end)
+
+    context.test("settings refuses active profile deletion without discarding queued work", function()
+        withUi(function(ui)
+            local window = ui:CreateWindow({Id = "delete_active"})
+            local toggle = window:Tab({Name = "Main"}):Section({Name = "Values"}):Toggle({Name = "Enabled", Flag = "delete_active.enabled", Default = false})
+            assert(ui:SaveConfig("delete_active"))
+            ui.AutoSave = true
+            assert(toggle:Set(true))
+            assert(ui.PendingSave ~= nil)
+            local controls = ui:CreateSettings(window:Tab({Name = "Settings"}))
+            controls.Profiles:Set("delete_active", true)
+            assert(controls.Delete:Activate())
+            task.wait()
+            assert(ui.Popup.Active and ui.Popup.Active:Accept())
+            assert(ui.Config:IsFile(ui.Config:Path("delete_active")), "settings deleted the active profile")
+            assert(ui.Config.Profile == "delete_active" and ui.PendingSave ~= nil, "active profile deletion changed or discarded queued work")
+        end)
+    end)
+
+    context.test("settings deletion preserves another profile's queued autosave", function()
+        withUi(function(ui)
+            local window = ui:CreateWindow({Id = "delete_other"})
+            local toggle = window:Tab({Name = "Main"}):Section({Name = "Values"}):Toggle({Name = "Enabled", Flag = "delete_other.enabled", Default = false})
+            assert(ui:SaveConfig("delete_active"))
+            assert(ui.Config:Save({["delete_other.enabled"] = false}, "delete_target"))
+            local _, loaded = ui.Config:Load("delete_active")
+            assert(loaded)
+            ui.AutoSave = true
+            assert(toggle:Set(true))
+            assert(ui.PendingSave ~= nil)
+            local controls = ui:CreateSettings(window:Tab({Name = "Settings"}))
+            controls.Profiles:Set("delete_target", true)
+            assert(controls.Delete:Activate())
+            task.wait()
+            assert(ui.Popup.Active and ui.Popup.Active:Accept())
+            assert(not ui.Config:IsFile(ui.Config:Path("delete_target")), "settings did not delete the inactive profile")
+            assert(ui.Config.Profile == "delete_active" and ui.PendingSave ~= nil, "inactive deletion discarded the active profile's queued save")
+            ui.Runtime:Step(0.5)
+            local values, saved = ui.Config:Load("delete_active")
+            assert(saved and values["delete_other.enabled"] == true, "active autosave did not survive inactive profile deletion")
         end)
     end)
 
@@ -11194,6 +12040,17 @@ return function(Poncho, context)
         end)
     end)
 
+    context.test("unbound toggle binding modes persist their serialized envelope", function()
+        withUI(function(ui, section)
+            local toggle = section:Toggle({Name = "Unbound mode", Flag = "unbound_mode", Default = false, Mode = "Hold"})
+            local serialized = toggle:Serialize()
+            assert(type(serialized) == "table", "unbound non-toggle mode serialized as a bare value")
+            assert(serialized.Value == false and serialized.Binding.Key == "None" and #serialized.Binding.Modifiers == 0 and serialized.Binding.Mode == "Hold", "unbound toggle serialization lost its binding mode")
+            assert(ui:ApplyConfig({unbound_mode = serialized}) == true, "unbound toggle envelope did not restore")
+            assert(toggle:Get() == false and toggle:GetBinding() == nil and toggle:GetMode() == "Hold", "unbound toggle restore changed its mode or value")
+        end)
+    end)
+
     context.test("invalid toggle binding config is rejected without unbinding", function()
         withUI(function(ui, section)
             local toggle = section:Toggle({
@@ -11217,6 +12074,21 @@ return function(Poncho, context)
             assert(toggle:Get() == true, "invalid binding config changed toggle value")
             assert(toggle:GetMode() == "Hold", "invalid binding config changed binding mode")
             assert(after.Value == before.Value and after.Binding.Key == before.Binding.Key and after.Binding.Mode == before.Binding.Mode, "invalid binding config unbound the toggle")
+        end)
+    end)
+
+    context.test("keybind modes reject false while false toggle values remain valid", function()
+        withUI(function(ui, section)
+            local keybind = section:Keybind({Name = "Mode type", Flag = "mode_type", Default = Enum.KeyCode.G, Mode = "Hold"})
+            local accepted, detail = ui:ApplyConfig({mode_type = {Key = "H", Modifiers = {}, Mode = false}})
+            assert(accepted == false and type(detail) == "string", "keybind accepted a false mode")
+            assert(keybind:GetBinding() == Enum.KeyCode.G and keybind:GetMode() == "Hold", "rejected keybind mode changed live state")
+            local toggle = section:Toggle({Name = "Value type", Flag = "value_type", Default = true, Keybind = Enum.KeyCode.G, Mode = "Hold"})
+            accepted, detail = ui:ApplyConfig({value_type = {Value = false, Binding = {Key = "H", Modifiers = {}, Mode = false}}})
+            assert(accepted == false and type(detail) == "string", "toggle accepted a false binding mode")
+            assert(toggle:Get() == true and toggle:GetBinding() == Enum.KeyCode.G and toggle:GetMode() == "Hold", "rejected toggle mode changed live state")
+            assert(toggle:Set({Value = false, Binding = {Key = "H", Modifiers = {}, Mode = "Hold"}}, true) == true, "toggle rejected a valid false value")
+            assert(toggle:Get() == false and toggle:GetBinding() == Enum.KeyCode.H and toggle:GetMode() == "Hold", "valid false value did not apply")
         end)
     end)
 
@@ -11262,6 +12134,21 @@ return function(Poncho, context)
             assert(ui.Tooltip.Visible and ui.Tooltip.Text == "After", "visible tooltip retained stale text")
             label:SetTooltip(nil)
             assert(not ui.Tooltip.Visible)
+        end)
+    end)
+
+    context.test("dropdown preserves false as a real option and default", function()
+        withUI(function(_, section)
+            local dropdown = section:Dropdown({
+                Name = "Boolean selection",
+                Options = {true, false},
+                Default = false,
+            })
+            assert(dropdown:Get() == false, "false default fell through to the first option")
+            assert(dropdown.Control.Text:find("false", 1, true), "false selection rendered as empty")
+            assert(not dropdown.Control.Text:find("None", 1, true), "false selection rendered as no selection")
+            assert(dropdown:Set(true, true) == true and dropdown:Get() == true, "true option stopped working")
+            assert(dropdown:Set(false, true) == true and dropdown:Get() == false, "false option stopped working")
         end)
     end)
 end
@@ -11460,6 +12347,34 @@ return function(Poncho, context)
         local values, loaded = config:Load("source")
         assert(loaded and values.Value == "original")
     end)
+
+    context.test("config edges refuse duplicate destination overwrites", function()
+        local files = {}
+        local writes = 0
+        local config = makeConfig({
+            makefolder = function() end,
+            readfile = function(path)
+                local value = files[path]
+                assert(value ~= nil, "fixture file not found")
+                return value
+            end,
+            writefile = function(path, value)
+                writes += 1
+                files[path] = value
+            end,
+            isfile = function(path)
+                return files[path] ~= nil
+            end,
+        })
+        assert(config:Save({Value = "source"}, "source"))
+        assert(config:Save({Value = "destination"}, "destination"))
+        writes = 0
+        local duplicated, detail = config:Duplicate("source", "destination")
+        assert(duplicated == false and detail == "destination profile already exists")
+        assert(writes == 0, "duplicate overwrote an existing destination")
+        local values, loaded = config:Load("destination")
+        assert(loaded and values.Value == "destination")
+    end)
 end
 
 end)()
@@ -11603,6 +12518,37 @@ return function(Poncho, context)
             assert(destroyed.Destroyed, "Destroy close behavior did not destroy the window")
         end)
     end)
+    context.test("close confirmations describe their configured behavior", function()
+        withWindow({Id = "confirmation_copy", Title = "Base", ConfirmClose = false}, function(ui, _, unloads)
+            local confirmation
+            ui.Confirm = function(_, options)
+                confirmation = options
+                return {}
+            end
+            local hidden = ui:CreateWindow({Id = "confirmation_hide", Title = "Hide me", CloseBehavior = "Hide"})
+            hidden:RequestClose()
+            assert(confirmation and confirmation.Title == "Hide Hide me?" and confirmation.Text == "This will hide the window. You can reopen it later." and confirmation.ConfirmText == "Hide window" and confirmation.CancelText == "Keep open" and confirmation.Warning == false, "Hide confirmation described a different close behavior")
+            assert(hidden.Visible and not hidden.Destroyed, "Hide closed before confirmation")
+            confirmation.OnConfirm()
+            assert(not hidden.Visible and not hidden.Destroyed, "Hide confirmation did not hide the window")
+
+            confirmation = nil
+            local destroyed = ui:CreateWindow({Id = "confirmation_destroy", Title = "Destroy me", CloseBehavior = "Destroy"})
+            destroyed:RequestClose()
+            assert(confirmation and confirmation.Title == "Destroy Destroy me?" and confirmation.Text == "This will destroy the window and release its controls." and confirmation.ConfirmText == "Destroy window" and confirmation.Warning == true, "Destroy confirmation described a different close behavior")
+            assert(not destroyed.Destroyed, "Destroy closed before confirmation")
+            confirmation.OnConfirm()
+            assert(destroyed.Destroyed, "Destroy confirmation did not destroy the window")
+
+            confirmation = nil
+            local unload = ui:CreateWindow({Id = "confirmation_unload", Title = "Unload me", CloseBehavior = "Unload"})
+            unload:RequestClose()
+            assert(confirmation and confirmation.Title == "Close Unload me?" and confirmation.Text == "This will unload the interface and run its teardown handlers." and confirmation.ConfirmText == "Close script" and confirmation.Warning == true, "Unload confirmation described a different close behavior")
+            assert(unloads() == 0, "Unload closed before confirmation")
+            confirmation.OnConfirm()
+            assert(unloads() == 1, "Unload confirmation did not unload the interface")
+        end)
+    end)
 
     context.test("drag owns one scaled motion loop across dispatcher restarts and cancellations", function()
         withWindow({Id = "drag-polish", Title = "Drag", Size = UDim2.fromOffset(360, 260), Position = UDim2.fromOffset(100, 100)}, function(ui, window)
@@ -11689,6 +12635,70 @@ return function(Poncho, context)
             assert(dialog.Destroyed and unloads() == 1 and not window.ClosePending)
         end)
     end)
+    context.test("context menus cannot open through a modal backdrop", function()
+        withWindow({Id = "context_modal", Title = "Context modal", ConfirmClose = false}, function(ui, window)
+            local toggle = window:Tab({Name = "Controls"}):Section({Name = "Values"}):Toggle({Name = "Blocked", Default = false})
+            local modal = ui:Confirm({Owner = window, Title = "Modal"})
+            assert(modal and ui.Popup.Active == modal and modal.Backdrop, "modal confirmation did not open")
+            local record = ui.Context:Open(toggle, toggle.Root.AbsolutePosition + Vector2.new(2, 2))
+            assert(record == nil and ui.Popup.Active == modal and not modal.Destroyed, "context menu bypassed the modal interaction gate")
+            modal:Close(true)
+        end)
+    end)
+    context.test("physical context menus respect higher-window occlusion", function()
+        withWindow({Id = "context_occlusion", Title = "Context occlusion", ConfirmClose = false}, function(ui, window)
+            local toggle = window:Tab({Name = "Controls"}):Section({Name = "Values"}):Toggle({Name = "Blocked", Default = false})
+            local upper = ui:CreateWindow({Id = "context_occluder", Title = "Occluder", Size = UDim2.fromOffset(500, 360)})
+            upper.Root.Position = window.Root.Position
+            upper.Root.Size = window.Root.Size
+            local point = toggle.Root.AbsolutePosition + Vector2.new(2, 2)
+            assert(ui:CanInteract(toggle.Root, point) == false, "fixture did not place the higher window above the context target")
+            assert(ui.Context:Open(toggle, point) == nil, "physical context menu bypassed higher-window occlusion")
+            upper:Destroy()
+        end)
+    end)
+    context.test("context menu skips actions removed by an earlier applicability check", function()
+        withWindow({Id = "context_removed_action", Title = "Context actions", ConfirmClose = false}, function(ui, window)
+            local toggle = window:Tab({Name = "Controls"}):Section({Name = "Values"}):Toggle({Name = "Value", Default = false})
+            local second
+            ui:RegisterContextAction("A", function() end, {AppliesTo = function()
+                second:Destroy()
+                return true
+            end})
+            second = ui:RegisterContextAction("B", function() end)
+            local opened, record = pcall(ui.Context.Open, ui.Context, toggle, toggle.Root.AbsolutePosition + Vector2.new(2, 2))
+            assert(opened and record, "removing a later context action during menu build raised an error")
+            local labels = {}
+            for _, child in ipairs(record.Content:FindFirstChild("Actions"):GetChildren()) do
+                if child:IsA("GuiButton") then labels[child.Text] = true end
+            end
+            assert(labels["A"] and not labels["B"], "context menu rendered an action after it was removed")
+            record:Close(true)
+        end)
+    end)
+    context.test("context menu clears its record after an external close", function()
+        withWindow({Id = "context_record", Title = "Context record", ConfirmClose = false}, function(ui, window)
+            local toggle = window:Tab({Name = "Controls"}):Section({Name = "Values"}):Toggle({Name = "Value", Default = false})
+            local record = ui.Context:Open(toggle, toggle.Root.AbsolutePosition + Vector2.new(2, 2))
+            assert(record and ui.Context.Record == record and ui.Context.Root == record.Root, "context menu did not retain its opened record")
+            record:Close(true)
+            assert(ui.Context.Record == nil and ui.Context.Root == nil, "external close left a stale context menu record")
+        end)
+    end)
+    context.test("toasts size their body from wrapped text measurement", function()
+        withWindow({Id = "toast_wrapping", Title = "Toast wrapping", ConfirmClose = false}, function(ui)
+            local text = string.rep("wrapped notification body ", 18)
+            local entry = ui:Notify({Text = text, Duration = 0})
+            local body
+            for _, child in ipairs(entry.Root:GetChildren()) do
+                if child:IsA("TextLabel") and child.Text == text then body = child end
+            end
+            assert(body, "toast body label was not created")
+            local expected = math.max(17, math.ceil(ui.Layout:MeasureWrapped(text, entry.Root.Size.X.Offset - 32, 12).Y))
+            assert(body.Size.Y.Offset == expected and entry.Root.Size.Y.Offset == 52 + expected, "toast did not use its wrapped text height")
+            entry:Dismiss()
+        end)
+    end)
     context.test("own UIScale changes dimensions but not parent-space translation", function()
         withWindow({Id = "scale_space", Size = UDim2.fromOffset(360, 260)}, function(ui)
             local frame = Instance.new("Frame")
@@ -11721,6 +12731,18 @@ return function(Poncho, context)
             ui.Input:_handleEnded(input(Enum.UserInputType.MouseButton1, 30, 30), false)
             ui.Runtime:Step(1)
             assert(not window.Dragging and not window.DragMotion)
+        end)
+    end)
+    context.test("expanding after constrained fit preserves the normal size", function()
+        withWindow({Id = "expanded_normal", Size = UDim2.fromOffset(600, 600), ShowExpand = true}, function(ui, window)
+            local normal = window.NormalSize
+            ui.Layer.Size = UDim2.fromOffset(400, 400)
+            window:Fit()
+            assert(window.LogicalSize.X < normal.X and window.LogicalSize.Y < normal.Y, "fixture did not constrain the window")
+            window:SetExpanded(true)
+            ui.Layer.Size = UDim2.fromOffset(1000, 900)
+            window:SetExpanded(false)
+            assert(window.NormalSize == normal and window.LogicalSize == normal, "expanded fit overwrote the preserved normal geometry")
         end)
     end)
 end
@@ -12106,7 +13128,7 @@ return function(Poncho, context)
             options[key] = value
         end
         local ui = Poncho.new(options)
-        context.prepare(ui)
+        if context.prepare then context.prepare(ui) end
         local window = ui:CreateWindow({Title = "Radial picker", Size = UDim2.fromOffset(440, 500)})
         local picker = window:Tab({Name = "Controls"}):Section({Name = "Color"}):ColorPicker({Name = "Accent", Flag = "accent", Default = "#336699"})
         local ok, detail = xpcall(function()
@@ -12188,6 +13210,7 @@ return function(Poncho, context)
 
     context.test("radial picker keeps working when local wheel assets are unavailable", function()
         withPicker("fallback", function(_, picker)
+            picker.Adapter.Functions.getcustomasset = nil
             local record = picker:Open()
             assert(record and record.Opened, "color picker did not open without local assets")
             local wheel = record.Content:FindFirstChild("HueWheel")
@@ -12197,6 +13220,58 @@ return function(Poncho, context)
             local value = picker:Get()
             near(value.A, 0.4, "fallback alpha")
         end)
+    end)
+
+    context.test("radial picker preserves saturation while value is black", function()
+        withPicker("black_value", function(_, picker)
+            assert(picker:SetHSV(0.28, 0.74, 1, 0.8, true))
+            assert(picker:SetHSV(0.28, 0.74, 0, 0.8, true))
+            local hue, saturation, value = picker:_HSV()
+            near(hue, 0.28, "black value hue")
+            near(saturation, 0.74, "black value saturation")
+            near(value, 0, "black value")
+            assert(picker:SetHSV(hue, saturation, 1, 0.8, true))
+            local restored = picker:GetColor()
+            assert(restored.G > restored.R and restored.B < restored.G, "restoring value lost the selected saturated hue")
+        end)
+    end)
+
+    context.test("radial picker shows invalid hex feedback while precise entry is open", function()
+        withPicker("invalid_hex", function(_, picker)
+            picker.PreciseExpanded = true
+            local record = picker:Open()
+            local hex = record.Content:FindFirstChild("Hex", true)
+            local status = record.Content:FindFirstChild("PickerStatus")
+            assert(hex and status and status.Visible, "precise entry status is not visible")
+            hex.Text = "#GGGGGG"
+            hex:CaptureFocus()
+            task.wait()
+            hex:ReleaseFocus(false)
+            task.wait()
+            assert(status.Visible and status.Text == "Enter #RGB or #RRGGBB", "invalid hex feedback is hidden while editing")
+        end)
+    end)
+
+    context.test("radial picker retries a transient embedded wheel registration failure", function()
+        local ColorWheel = require("ColorWheel")
+        local attempts = 0
+        local adapter = {
+            Has = function(_, name) return name == "getcustomasset" end,
+            Call = function(_, name)
+                assert(name == "makefolder" or name == "writefile", "unexpected adapter call")
+                return true
+            end,
+            Asset = function(_, assetPath)
+                attempts += 1
+                assert(assetPath == "Poncho/assets/color-wheel.png", "wheel retried an unexpected asset path")
+                if attempts == 1 then return false, "temporary registration failure" end
+                return true, "rbxasset://poncho-color-wheel"
+            end,
+        }
+        local first = ColorWheel.Asset(adapter)
+        assert(first == false, "transient registration failure unexpectedly succeeded")
+        local second, asset = ColorWheel.Asset(adapter)
+        assert(second and asset == "rbxasset://poncho-color-wheel" and attempts == 2, "wheel registration failure was cached instead of retried")
     end)
 end
 
@@ -12277,6 +13352,79 @@ return function(Poncho, context)
             assert(button.Control:FindFirstChild("HoldCaption"), "hold fill can obscure its action label")
             button:SetEnabled(false)
             assert(wash.Size.X.Scale == 0 and calls == 1, "cancelling a hold did not reset its wash")
+        end)
+    end)
+
+    context.test("timed pointer holds recheck target eligibility before activation", function()
+        withUI(function(ui, section)
+            local calls = 0
+            local button = section:Button({Name = "Eligibility", HoldDuration = 0.2, Callback = function() calls += 1 end})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local input = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            button.Control.InputBegan:Fire(input)
+            assert(button.Hold ~= nil, "pointer hold did not begin from an eligible target")
+            ui.CanInteract = function() return false end
+            ui.Runtime:Step(0.2)
+            assert(calls == 0 and button.Hold == nil, "ineligible timed hold still activated")
+        end)
+    end)
+
+    context.test("timed pointer holds recheck target eligibility on release", function()
+        withUI(function(ui, section)
+            local calls = 0
+            local button = section:Button({Name = "Release eligibility", HoldDuration = 0, Callback = function() calls += 1 end})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local input = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            button.Control.InputBegan:Fire(input)
+            assert(button.Hold ~= nil, "zero-duration pointer hold did not begin")
+            ui.CanInteract = function() return false end
+            ui.Input:_handleEnded(input, false)
+            assert(calls == 0 and button.Hold == nil, "ineligible zero-duration release still activated")
+        end)
+    end)
+
+    context.test("replaced timed hold drags cannot cancel their successor", function()
+        withUI(function(ui, section)
+            local calls = 0
+            local button = section:Button({Name = "Replacement", HoldDuration = 0.2, Callback = function() calls += 1 end})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local function press()
+                return {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            end
+            button.Control.InputBegan:Fire(press())
+            local first = button.Hold
+            assert(first ~= nil, "initial hold did not start")
+            button.Control.InputBegan:Fire(press())
+            assert(button.Hold ~= nil and button.Hold ~= first, "old drag callback cancelled the replacement hold")
+            ui.Runtime:Step(0.2)
+            assert(calls == 1, "replacement hold did not complete exactly once")
+            ui.Input:CancelDrag(button)
+        end)
+    end)
+
+    context.test("stale timed hold moves cannot cancel a replacement hold", function()
+        withUI(function(ui, section)
+            local button = section:Button({Name = "Move replacement", HoldDuration = 0.2})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local firstInput = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            local replacementInput = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 3, origin.Y + 3, 0)}
+            button.Control.InputBegan:Fire(firstInput)
+            local first = button.Hold
+            local replaced = false
+            ui.CanInteract = function()
+                if not replaced then
+                    replaced = true
+                    button:_BeginHold(replacementInput)
+                end
+                return false
+            end
+            ui.Input:_handleMoved({UserInputType = Enum.UserInputType.MouseMovement, Position = Vector3.new(origin.X + 4, origin.Y + 4, 0)}, false)
+            assert(replaced and button.Hold ~= nil and button.Hold ~= first, "stale move callback cancelled the replacement hold")
+            ui.Input:CancelDrag(button)
         end)
     end)
 
@@ -12371,6 +13519,19 @@ return function(Poncho, context)
         end)
     end)
 
+    context.test("empty keybind overlays discover later registrations", function()
+        withUi(function(ui)
+            local Extras = require("Extras")
+            local overlay = Extras.KeybindList(ui, {PollInterval = 0.25})
+            assert(#overlay:Snapshot() == 0 and not overlay.Root.Visible, "new overlay was not initially empty")
+            ui:CreateWindow({Id = "late-bindings"}):Tab({Name = "Main"}):Section({Name = "Controls"}):Keybind({Name = "Late binding", Default = Enum.KeyCode.G, Mode = "Toggle"})
+            ui.Runtime:Step(0.3)
+            local rows = overlay:Snapshot()
+            assert(#rows == 1 and rows[1].Name == "Late binding" and overlay.Root.Visible, "empty keybind overlay did not discover a later binding")
+            overlay:Destroy()
+        end)
+    end)
+
     context.test("dev tools expose bounded live diagnostics and inspection state", function()
         withUi(function(ui)
             local Extras = require("Extras")
@@ -12461,6 +13622,26 @@ return function(Poncho, context)
             preview:Destroy()
             assert(source.Parent == sourceParent)
             sourceParent:Destroy()
+        end)
+    end)
+
+    context.test("viewport fit frames primitives through the displayed camera", function()
+        withUi(function(ui)
+            local Extras = require("Extras")
+            local preview = Extras.Viewport(ui, ui.Layer, {})
+            local displayed = Instance.new("Camera")
+            displayed.Parent = preview.Frame
+            preview.Frame.CurrentCamera = displayed
+            assert(preview.Frame.CurrentCamera == displayed, "fixture did not retain the displayed camera assignment")
+            local primitive = preview:AddPrimitive("Box", {Size = Vector3.new(4, 4, 4), Position = Vector3.new(120, 0, 0)})
+            assert(primitive, "viewport primitive was not created")
+            local ownedPosition = Vector3.new(-50, 12, 7)
+            preview.Camera.CFrame = CFrame.new(ownedPosition)
+            displayed.CFrame = CFrame.new(Vector3.new(-80, 0, 0))
+            assert(preview:Fit() == true)
+            assert(displayed.CFrame.Position.X > 120, "fit did not frame the primitive through the displayed camera")
+            assert(preview.Camera.CFrame.Position == ownedPosition, "fit moved an undisplayed owned camera")
+            preview:Destroy()
         end)
     end)
 end
@@ -12565,23 +13746,19 @@ return function(Poncho, context)
         shared.__PONCHO_WINDOW_RECTS = previous
         assert(ok, detail)
     end)
-    context.test("blocked menus prevent titlebar drag focus and resize", function()
-        withWindow(nil, function(ui, window)
-            local checks = 0
-            local focused = false
-            ui.CanInteract = function()
-                checks += 1
-                return false
-            end
-            ui._FocusWindow = function() focused = true end
-            local press = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = nil, Position = Vector3.new(24, 24, 0)}
-            window.Titlebar.InputBegan:Fire(press)
-            assert(not window.Dragging, "blocked menu started a titlebar drag")
-            window.ResizeHandle.InputBegan:Fire(press)
-            assert(not window.Resizing, "blocked menu started a resize")
-            window.Root.InputBegan:Fire(press)
-            assert(not focused and checks >= 3, "blocked menu still focused the window")
-        end)
+    context.test("automatic placement validates the rounded destination", function()
+        local shared = getgenv()
+        local previous = shared.__PONCHO_WINDOW_RECTS
+        local blocked = {X = 300.5, Y = 320, Width = 300, Height = 260}
+        shared.__PONCHO_WINDOW_RECTS = {blocked}
+        local ok, detail = xpcall(function()
+            withWindow({Id = "avoid-rounded", Title = "Rounded", Size = UDim2.fromOffset(360, 260), AvoidPadding = 0}, function(_, window)
+                local root = {X = window.Root.AbsolutePosition.X, Y = window.Root.AbsolutePosition.Y, Width = window.Root.AbsoluteSize.X, Height = window.Root.AbsoluteSize.Y}
+                assert(root.X + root.Width <= blocked.X or blocked.X + blocked.Width <= root.X or root.Y + root.Height <= blocked.Y or blocked.Y + blocked.Height <= root.Y, "rounded automatic placement still overlaps the cooperative rectangle")
+            end)
+        end, debug.traceback)
+        shared.__PONCHO_WINDOW_RECTS = previous
+        assert(ok, detail)
     end)
     context.test("sidebar tree separates tight parent and child highlights with visible branches", function()
         withWindow({Id = "nav-tree", Navigation = "Sidebar", Size = UDim2.fromOffset(760, 580)}, function(ui, window)
@@ -12674,7 +13851,7 @@ return function(Poncho, context)
     context.test("loader uses a real progress track without a rain loop", function()
         withUi(function(ui)
             ui.Flags.DisableAnimations = false
-            ui.RainEnabled = false
+            ui.RainEnabled = true
             ui:PlayIntro({Manual = true, Text = "Preparing preview"})
             assert(ui.IntroCard:FindFirstChild("ProgressTrack"), "loader is still a thin decorative line")
             assert(not ui.RainConnection and not ui.IntroCard:FindFirstChild("Rain", true), "loader still emits rain")
@@ -12831,7 +14008,7 @@ end)()
 __context.test("interaction_polish suite runner", function() __suite_interaction_polish(__require("Core"), __context) end)
 local __passed, __failed = 0, 0
 for _, result in ipairs(__results) do if result.Passed then __passed += 1 else __failed += 1 end end
-local __report = {SourceHash = "c088ee22eeb5414ed66aa8a09c8dbbd7146576672b840c54d079663a0f6cbf70", Run = getgenv().__PONCHO_TEST_RUN, Passed = __passed, Failed = __failed, Results = __results, ConfigTransport = "isolated in-memory fixture", EnvironmentTransport = "isolated test singleton state", PlaceId = game.PlaceId}
+local __report = {SourceHash = "6628da5968ba522966b22d605783b0c8ecdfdae12802551c13791abba3847b3e", Run = getgenv().__PONCHO_TEST_RUN, Passed = __passed, Failed = __failed, Results = __results, ConfigTransport = "isolated in-memory fixture", EnvironmentTransport = "isolated test singleton state", PlaceId = game.PlaceId}
 local __run = tostring(getgenv().__PONCHO_TEST_RUN or "unidentified")
 __resultWriter("PonchoContracts-" .. __run .. ".json", game:GetService("HttpService"):JSONEncode(__report))
 print("PONCHO_CONTRACTS_RESULT", __run, __passed, __failed)

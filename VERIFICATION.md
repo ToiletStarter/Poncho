@@ -1,44 +1,46 @@
-# Verification — integrated QoL candidate
+# Verification — 2.1.0-rc.3 development candidate
 
-## Execution boundary
+This report distinguishes the current local source generation from the earlier preview and from the remote PR head. Passing offline gates does not certify physical input or rendered pixels.
 
-The user requested no more interim live execution until all requested features are integrated and polished offline. The current source has NOT been loaded into the client since that boundary. Final native, physical-key and pixel acceptance remain open. Previous rc.1/rc.2/rc.3 live results are historical evidence, not certification of this source.
+## Current local source and artifacts
 
-## Current local gate
+- Local branch starts at `c7369a3a03ae51ee7d3ab2f705507a67bfbd2622`; the updated source and generated artifacts have not yet been pushed.
+- Module-source hash used by `tools/build_tests.py`: `6628da5968ba522966b22d605783b0c8ecdfdae12802551c13791abba3847b3e`.
+- `tools/ci.py` source-tree stability hash: `ac600a6be2cfe25a071b0009d3b9922d22f4ea2a601bf5ce6290bb574a315257`.
+- `dist/manifest.json` records exact build inputs and artifact hashes. The current intended distribution is `dist/Poncho.luau`; contracts are separately built in `dist/PonchoContracts.luau`.
 
-The portable runner is `python tools/ci.py --compiler <native-compiler> --require-compiler`. It verifies exact bundle/contract freshness, module closure, Python tooling tests, every offline runner, all compatible integrated core contracts, Luau compilation and source stability. It fails rather than silently omitting a requested suite.
+## Pinned local gate
 
-Latest completed full local run on the pinned Lune 0.11.2 toolchain passed 80 command stages, including 62 compiled Luau targets, 14 Python tests, 13 executable offline fixture runners and 93 integrated core fixture cases. These are different evidence categories; they must not be added into a fabricated unique test total. Later source edits require rerunning the gate and updating the artifact identity.
+Command:
 
-The executable Model fixture demonstrated 92 numbered samples, 143 widgets and 21 semantic tokens, cursor enabled, i-only descriptions, reload from a minimized state and zero owned runtime work/roots after unload. This is an offline fixture, not a rendered pixel/layout certificate.
+```text
+python tools/bundle.py
+python tools/build_tests.py
+python tools/ci.py --lune <pinned-Lune-0.11.2> --compiler <native-lc> --compiler-mode lc --require-compiler
+```
 
-## Review findings reconciled
+Result: `CI PASS`; source-generation stability passed. It covered 18 Python tests, 14 auto-discovered offline fixture files, 127 integrated core contract cases (0 failed), and compilation of 63 Luau files. `mock_review` passed 2/0; the live Model fixture reported 92 samples, 144 widgets and 21 palette tokens, with cursor enabled, information-i-only descriptions and owned cleanup.
 
-A bounded independent lifecycle review identified two P2 blockers. Parent tests reproduced both red before fixing them:
+Additional pinned-Lune focused checks passed: Input 12/0; widget edges 7/0; radial picker 6/0; interaction contract 15/0 in the local 1000×900 UI fixture; animation parallax/orbit 1/0. These are fixture evidence, not physical input or pixel evidence. Selected widget/radial/mock/animation tests also passed with installed Lune 0.10.5. The older-runtime interaction fixture reports five held-input assertions differently; pinned 0.11.2 is the CI toolchain and is authoritative here.
 
-- Audio now stops on UI hide and before reload; rejected reload clears the old content ID and cannot play the old source.
-- A directly imported BasePart root now receives the same anchored/noncollidable/no-touch/no-query sanitization as descendants, without modifying the source.
+The generated bundle and contract source compile with the native Luau compiler using `--null`. The CI run checked freshness and byte-for-byte source stability.
 
-The corrected Extras suite passed 7/0 locally. Parent also found and fixed Model reload preserving the old minimized state; the actual sample must open fully for final feedback.
+## Review findings
 
-## Pinned-toolchain compatibility
+The initial CodeRabbit review was attached to commit `98c5cb2` and contained 66 inline comments. Every comment was checked against the current local tree: 63 were addressed with source/test or tooling changes; three were verified as already correct/stale (autoload target validation order, layout-construction return/error behavior, and existing model-center derivation). Regressions were run against the relevant focused gates and the complete pinned gate above. A fresh CodeRabbit review and approval for the final local tree do not yet exist.
 
-The first GitHub CI run exposed stale `KeyCode.Unknown` assumptions: Lune 0.11.2 reflection names the zero key differently than 0.10.5. Parent reproduced it on the pinned Windows binary. Pointer fixtures now avoid the obsolete name, strict fixtures resolve the zero enum by value, capture rejects zero keys and does not construct an obsolete-name blacklist. The new capture case was RED before the production fix and GREEN on both versions. Fixture error handlers stringify userdata failures before tracing so API errors remain readable. The complete pinned local gate then passed; both GitHub push and PR runs passed at `80e6521`. The real-file smoke now isolates singleton state and asserts the rain-free loader; a tooling regression protects those requirements.
+## Live Potassium evidence and limits
 
-## Evidence levels
+A separately staged preview from commit `c7369a3` was executed in the connected baseplate client. Its live snapshot reported 92 samples, 144 widgets, 21 palette tokens, one owned root, zero reported overlaps/containment issues/errors, and no gameplay calls. This is older than the current local source hash and is not final-generation native acceptance.
 
-1. Python tooling tests and native compiler: artifact/syntax checks, not strict Roblox type analysis.
-2. Lune contracts: explicit GUI, service, input, file and selected tween fixtures; not physical input.
-3. Native contracts: actual Roblox instances/types/tweens with explicitly isolated singleton and config transports, requiring a fresh run ID and matching staged bytes.
-4. Real-file smoke: actual executor write/read-back, separate from memory fixtures.
-5. Physical input and screenshots: final current-generation acceptance, still pending.
+The final-source live contract/file smoke could not be run: the attached PID remained listed, but `potagent run info`/`caps` returned no output; a tagged read-only dispatch returned cursor 30 and `read_console` returned no new entries, indicating no usable DataModel. `potagent shot` reported no RobloxPlayerBeta window, and computer-use diagnostics reported Windows Session 0. Final current-source native acceptance is therefore blocked, and pixel inspection is blocked—not passed.
 
-## Open acceptance
+Still open:
 
-- Physical/event-path RightShift hide/show, including text focus and minimized state. Earlier private-dispatcher tests do not resolve the user's report.
-- Final native contracts and file smoke from the exact source generation.
-- Current rendered search alignment, text-sized tree highlights, cursor, radial wheel, growing slider thumb, glowing hold/release, full minimize and TV pinch.
-- Base-layout containment/overlap across all pages at supported widths/scales.
-- Final review/CI and source upload through the repository PR workflow.
+- Physical RightShift hide/show through the real application event path, including text focus and minimized restore.
+- Current-source native contracts and isolated real-file/read-back smoke.
+- Current-generation rendered geometry/pixels, including cursor position, search, hold/release, radial picker and scaled popups.
+- Fresh remote CI/review after the final source push. The PR must remain open; no merge or release is claimed.
+- The repository has no LICENSE file. Distribution terms remain an owner decision.
 
-Artifact hashes belong in `dist/manifest.json` after the frozen build. Local diagnostic reports and user screenshots are excluded from public Git by default. No final visual score or production approval is claimed.
+Do not infer these gates from compilation, Lune, private dispatcher calls, the c7369a3 preview, or a GUI instance count. No numerical visual score or production approval is claimed.

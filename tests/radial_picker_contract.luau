@@ -28,7 +28,7 @@ return function(Poncho, context)
             options[key] = value
         end
         local ui = Poncho.new(options)
-        context.prepare(ui)
+        if context.prepare then context.prepare(ui) end
         local window = ui:CreateWindow({Title = "Radial picker", Size = UDim2.fromOffset(440, 500)})
         local picker = window:Tab({Name = "Controls"}):Section({Name = "Color"}):ColorPicker({Name = "Accent", Flag = "accent", Default = "#336699"})
         local ok, detail = xpcall(function()
@@ -110,6 +110,7 @@ return function(Poncho, context)
 
     context.test("radial picker keeps working when local wheel assets are unavailable", function()
         withPicker("fallback", function(_, picker)
+            picker.Adapter.Functions.getcustomasset = nil
             local record = picker:Open()
             assert(record and record.Opened, "color picker did not open without local assets")
             local wheel = record.Content:FindFirstChild("HueWheel")
@@ -119,5 +120,57 @@ return function(Poncho, context)
             local value = picker:Get()
             near(value.A, 0.4, "fallback alpha")
         end)
+    end)
+
+    context.test("radial picker preserves saturation while value is black", function()
+        withPicker("black_value", function(_, picker)
+            assert(picker:SetHSV(0.28, 0.74, 1, 0.8, true))
+            assert(picker:SetHSV(0.28, 0.74, 0, 0.8, true))
+            local hue, saturation, value = picker:_HSV()
+            near(hue, 0.28, "black value hue")
+            near(saturation, 0.74, "black value saturation")
+            near(value, 0, "black value")
+            assert(picker:SetHSV(hue, saturation, 1, 0.8, true))
+            local restored = picker:GetColor()
+            assert(restored.G > restored.R and restored.B < restored.G, "restoring value lost the selected saturated hue")
+        end)
+    end)
+
+    context.test("radial picker shows invalid hex feedback while precise entry is open", function()
+        withPicker("invalid_hex", function(_, picker)
+            picker.PreciseExpanded = true
+            local record = picker:Open()
+            local hex = record.Content:FindFirstChild("Hex", true)
+            local status = record.Content:FindFirstChild("PickerStatus")
+            assert(hex and status and status.Visible, "precise entry status is not visible")
+            hex.Text = "#GGGGGG"
+            hex:CaptureFocus()
+            task.wait()
+            hex:ReleaseFocus(false)
+            task.wait()
+            assert(status.Visible and status.Text == "Enter #RGB or #RRGGBB", "invalid hex feedback is hidden while editing")
+        end)
+    end)
+
+    context.test("radial picker retries a transient embedded wheel registration failure", function()
+        local ColorWheel = require("ColorWheel")
+        local attempts = 0
+        local adapter = {
+            Has = function(_, name) return name == "getcustomasset" end,
+            Call = function(_, name)
+                assert(name == "makefolder" or name == "writefile", "unexpected adapter call")
+                return true
+            end,
+            Asset = function(_, assetPath)
+                attempts += 1
+                assert(assetPath == "Poncho/assets/color-wheel.png", "wheel retried an unexpected asset path")
+                if attempts == 1 then return false, "temporary registration failure" end
+                return true, "rbxasset://poncho-color-wheel"
+            end,
+        }
+        local first = ColorWheel.Asset(adapter)
+        assert(first == false, "transient registration failure unexpectedly succeeded")
+        local second, asset = ColorWheel.Asset(adapter)
+        assert(second and asset == "rbxasset://poncho-color-wheel" and attempts == 2, "wheel registration failure was cached instead of retried")
     end)
 end

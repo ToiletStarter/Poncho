@@ -82,6 +82,24 @@ class CiRunnerContract(unittest.TestCase):
         self.assertIs(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
         self.assertIs(run.call_args.kwargs["stderr"], subprocess.PIPE)
 
+    def test_resolve_tool_makes_explicit_relative_paths_absolute(self):
+        ci = load_ci()
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            root = Path(directory)
+            executable = root / "nested" / "lune"
+            executable.parent.mkdir()
+            executable.write_text("", encoding="utf-8")
+            relative = executable.relative_to(Path.cwd())
+            resolved = ci.resolve_tool(str(relative), "LUNE", (), required=True)
+            self.assertEqual(resolved, executable.resolve())
+
+    def test_resolve_tool_makes_path_lookup_absolute(self):
+        ci = load_ci()
+        expected = Path("tools/lune").resolve()
+        with patch.object(ci.shutil, "which", return_value="tools/lune"):
+            resolved = ci.resolve_tool(None, "LUNE", ("lune",), required=True)
+        self.assertEqual(resolved, expected)
+
     def test_source_tree_hash_changes_when_a_source_file_changes(self):
         ci = load_ci()
         directory, root = self.make_root()

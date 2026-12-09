@@ -75,6 +75,79 @@ return function(Poncho, context)
         end)
     end)
 
+    context.test("timed pointer holds recheck target eligibility before activation", function()
+        withUI(function(ui, section)
+            local calls = 0
+            local button = section:Button({Name = "Eligibility", HoldDuration = 0.2, Callback = function() calls += 1 end})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local input = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            button.Control.InputBegan:Fire(input)
+            assert(button.Hold ~= nil, "pointer hold did not begin from an eligible target")
+            ui.CanInteract = function() return false end
+            ui.Runtime:Step(0.2)
+            assert(calls == 0 and button.Hold == nil, "ineligible timed hold still activated")
+        end)
+    end)
+
+    context.test("timed pointer holds recheck target eligibility on release", function()
+        withUI(function(ui, section)
+            local calls = 0
+            local button = section:Button({Name = "Release eligibility", HoldDuration = 0, Callback = function() calls += 1 end})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local input = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            button.Control.InputBegan:Fire(input)
+            assert(button.Hold ~= nil, "zero-duration pointer hold did not begin")
+            ui.CanInteract = function() return false end
+            ui.Input:_handleEnded(input, false)
+            assert(calls == 0 and button.Hold == nil, "ineligible zero-duration release still activated")
+        end)
+    end)
+
+    context.test("replaced timed hold drags cannot cancel their successor", function()
+        withUI(function(ui, section)
+            local calls = 0
+            local button = section:Button({Name = "Replacement", HoldDuration = 0.2, Callback = function() calls += 1 end})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local function press()
+                return {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            end
+            button.Control.InputBegan:Fire(press())
+            local first = button.Hold
+            assert(first ~= nil, "initial hold did not start")
+            button.Control.InputBegan:Fire(press())
+            assert(button.Hold ~= nil and button.Hold ~= first, "old drag callback cancelled the replacement hold")
+            ui.Runtime:Step(0.2)
+            assert(calls == 1, "replacement hold did not complete exactly once")
+            ui.Input:CancelDrag(button)
+        end)
+    end)
+
+    context.test("stale timed hold moves cannot cancel a replacement hold", function()
+        withUI(function(ui, section)
+            local button = section:Button({Name = "Move replacement", HoldDuration = 0.2})
+            button:Refresh(400)
+            local origin = button.Control.AbsolutePosition
+            local firstInput = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 2, origin.Y + 2, 0)}
+            local replacementInput = {UserInputType = Enum.UserInputType.MouseButton1, Position = Vector3.new(origin.X + 3, origin.Y + 3, 0)}
+            button.Control.InputBegan:Fire(firstInput)
+            local first = button.Hold
+            local replaced = false
+            ui.CanInteract = function()
+                if not replaced then
+                    replaced = true
+                    button:_BeginHold(replacementInput)
+                end
+                return false
+            end
+            ui.Input:_handleMoved({UserInputType = Enum.UserInputType.MouseMovement, Position = Vector3.new(origin.X + 4, origin.Y + 4, 0)}, false)
+            assert(replaced and button.Hold ~= nil and button.Hold ~= first, "stale move callback cancelled the replacement hold")
+            ui.Input:CancelDrag(button)
+        end)
+    end)
+
     context.test("binding capture rejects the engine zero key without relying on its name", function()
         withUI(function(ui, section)
             local none

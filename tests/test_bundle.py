@@ -68,9 +68,33 @@ class BundleContract(unittest.TestCase):
     def test_native_smoke_preserves_the_model_and_matches_the_rain_free_loader(self):
         source = (ROOT / "tests" / "smoke.luau").read_text(encoding="utf-8")
         self.assertNotIn("getgenv().__PONCHO =", source)
+        self.assertIn('local bundlePath = getgenv().__PONCHO_SMOKE_BUNDLE_PATH or "Poncho.luau"', source)
+        self.assertIn('loadstring(readfile(bundlePath))()', source)
         self.assertEqual(source.count("SessionKey = false"), 2)
+        self.assertIn('local previous = getgenv().__PONCHO_SMOKE', source)
+        self.assertIn('if previous then previous:Unload() end', source)
+        self.assertEqual(source.count('getgenv().__PONCHO_SMOKE = ui'), 2)
+        self.assertIn('getgenv().__PONCHO_SMOKE = nil', source)
+        self.assertIn('local runKey =', source)
+        self.assertIn('local smokeName = "Poncho Smoke " .. runKey', source)
+        self.assertNotIn('{"Poncho Smoke", "Poncho Reload", "Poncho Visual"}', source)
+        self.assertIn('delfile', source)
         self.assertIn('assert(ui.RainConnection == nil, "loader must not create rain")', source)
         self.assertNotIn('assert(ui.RainConnection ~= nil', source)
+        self.assertIn('waitUntil(function() return not window.Root.Visible end, 2)', source)
+        self.assertIn('waitUntil(function() return window.Root.Visible end, 2)', source)
+
+    def test_showcase_does_not_overwrite_restored_theme_accent_from_widget_default(self):
+        source = (ROOT / "examples" / "Showcase.luau").read_text(encoding="utf-8")
+        self.assertNotIn('ui:SetTheme({Accent = color})', source)
+        self.assertIn('Callback = function(value) ui:SetTheme({Accent = Color3.new(value.R, value.G, value.B)}) end', source)
+
+    def test_interaction_and_radial_contracts_keep_native_runner_options_optional(self):
+        interaction = (ROOT / "tests" / "interaction_contract.luau").read_text(encoding="utf-8")
+        radial = (ROOT / "tests" / "radial_picker_contract.luau").read_text(encoding="utf-8")
+        self.assertIn("SessionKey = false", interaction)
+        self.assertIn("if context.prepare then context.prepare(ui) end", interaction)
+        self.assertIn("if context.prepare then context.prepare(ui) end", radial)
 
     def test_contract_builder_rejects_unknown_suite_names(self):
         builder = load_tool("build_tests")

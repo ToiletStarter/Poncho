@@ -56,6 +56,7 @@ function Theme:Set(name, value, instant)
         elseif binding.Role == name then
             local nextValue = binding.Override or value
             if instant then
+                self.Animation:Cancel(binding.Instance, binding.Property)
                 binding.Instance[binding.Property] = nextValue
             else
                 self.Animation:Tween(binding.Instance, 0.14, {[binding.Property] = nextValue})
@@ -82,7 +83,9 @@ function Theme:Import(values, instant)
         if not binding.Instance.Parent then binding:Disconnect()
         elseif changed[binding.Role] then
             local value = binding.Override or changed[binding.Role]
-            if instant then binding.Instance[binding.Property] = value
+            if instant then
+                self.Animation:Cancel(binding.Instance, binding.Property)
+                binding.Instance[binding.Property] = value
             else self.Animation:Tween(binding.Instance, 0.14, {[binding.Property] = value}) end
         end
     end

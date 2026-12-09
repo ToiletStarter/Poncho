@@ -38,6 +38,11 @@ function Popup:_refresh(record)
         scale.Scale = record.BaseScale * (record.Closing and 0.98 or 1)
     end
     self:_position(record)
+    local target = record.CenterTarget
+    if record.Backdrop and target and target.Parent then
+        record.Backdrop.Position = UDim2.fromOffset(target.AbsolutePosition.X - self.Library.PopupLayer.AbsolutePosition.X, target.AbsolutePosition.Y - self.Library.PopupLayer.AbsolutePosition.Y)
+        record.Backdrop.Size = UDim2.fromOffset(target.AbsoluteSize.X, target.AbsoluteSize.Y)
+    end
 end
 
 function Popup:_position(record)
@@ -62,7 +67,7 @@ function Popup:_position(record)
 end
 
 function Popup:Open(owner, anchor, size, builder, options)
-    if self.Destroyed then
+    if self.Destroyed or (owner and (owner.Destroyed or owner.Scope and owner.Scope.Destroyed)) then
         return nil
     end
     self:Close(true)
@@ -110,6 +115,7 @@ function Popup:Open(owner, anchor, size, builder, options)
             return
         end
         notifyClosing()
+        if self.Destroyed then return end
         self.Destroyed = true
         self.Opened = false
         if manager.Active == self then

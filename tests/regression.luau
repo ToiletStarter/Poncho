@@ -1,6 +1,6 @@
 local Poncho = loadstring(readfile("Poncho.luau"))()
 local results = {}
-local ui = Poncho.new({Name = "Poncho Regression", ConfigFolder = "PonchoRegression", ConfigNamespace = "isolated", AutoLoad = false, Intro = false})
+local ui = Poncho.new({Name = "Poncho Regression", ConfigFolder = "PonchoRegression", ConfigNamespace = "isolated", AutoLoad = false, SessionKey = false, Intro = false})
 local window = ui:CreateWindow({Title = "Regression", Visible = false})
 local tab = window:Tab({Name = "Main"})
 local section = tab:Section({Name = "Tests"})

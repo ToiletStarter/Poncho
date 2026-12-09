@@ -147,6 +147,47 @@ test("rejects Windows case aliases before duplicate can overwrite its source", f
     assert(loaded and values.Value == "original")
 end)
 
+test("save snapshots one state and rejects overlapping writes to the same profile", function()
+    local files = {}
+    local paused = false
+    local config = makeConfig({
+        makefolder = function() end,
+        readfile = function(path)
+            local value = files[path]
+            assert(value ~= nil, "fixture file not found")
+            return value
+        end,
+        writefile = function(path, value)
+            if not paused then
+                paused = true
+                coroutine.yield("write paused")
+            end
+            files[path] = value
+        end,
+        isfile = function(path)
+            return files[path] ~= nil
+        end,
+    })
+    assert(config:SetMetadata({Revision = "old"}))
+    local values = {Revision = "old"}
+    local first = coroutine.create(function()
+        return config:Save(values, "shared")
+    end)
+    local started, reason = coroutine.resume(first)
+    assert(started and reason == "write paused", "first save did not pause inside its transport")
+    values.Revision = "mutated"
+    config.Metadata.Revision = "mutated"
+    local overlapping, detail = config:Save({Revision = "new"}, "shared")
+    assert(overlapping == false and detail == "save already in progress", "overlapping save was not rejected")
+    assert(coroutine.resume(first))
+    local loaded, saved = config:Load("shared")
+    assert(saved and loaded.Revision == "old", "write payload drifted after encoding")
+    assert(config.Values.Revision == "old" and config.Metadata.Revision == "old", "in-memory state differed from the saved snapshot")
+    assert(config:Save({Revision = "new"}, "shared"), "completed save did not release its profile lock")
+    loaded, saved = config:Load("shared")
+    assert(saved and loaded.Revision == "new")
+end)
+
 local nativeContract = Luau.load(FS.readFile("tests/config_edges_contract.luau"), {environment = environment})()
 nativeContract(nil, {modules = {Config = Config}, test = test})
 

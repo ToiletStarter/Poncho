@@ -247,7 +247,8 @@ end
 local BINDING_MODES = {Toggle = true, Hold = true, Always = true, Disabled = true}
 
 local function parseToggleBinding(library, value)
-    local mode = type(value) == "table" and value.Mode or "Toggle"
+    local mode = "Toggle"
+    if type(value) == "table" and rawget(value, "Mode") ~= nil then mode = value.Mode end
     if not BINDING_MODES[mode] then return nil, nil, "invalid keybind mode" end
     if value == "None" then return nil, mode end
     if type(value) == "table" and value.Key == "None" then
@@ -268,21 +269,21 @@ local function bindable(self, options)
     function self:GetBinding() return Util.Copy(self.Binding) end
     function self:BindingSpec() return bindingSpec(self) end
     function self:GetMode() return self.BindingMode end
-    function self:_ReleaseBinding(force)
+    function self:_ReleaseBinding(force, silent)
         local handle = self.BindingConnection
         local mode = handle and handle.Record.Mode
         local release = mode == "Hold" or (mode == "Always" and (force or self.BindingMode ~= "Always"))
         if release and (self.Active or handle:GetState()) then
             self.Active = false
-            if self.Kind == "Toggle" then self:Set(false)
-            else
+            if self.Kind == "Toggle" then self:Set(false, silent)
+            elseif not silent then
                 self.Activated:Fire(false, self)
                 Util.Safe(self.ActivationCallback, false, self)
             end
         end
     end
-    function self:_BindInput()
-        self:_ReleaseBinding(false)
+    function self:_BindInput(silent)
+        self:_ReleaseBinding(false, silent)
         self.Scope:Clean("binding")
         self.BindingConnection = nil
         self.Active = false
@@ -314,7 +315,7 @@ local function bindable(self, options)
         local parsed = self.Library.Input:Parse(value)
         if value ~= nil and value ~= "None" and not parsed then return false, "invalid keybind" end
         self.Binding = parsed
-        self:_BindInput()
+        self:_BindInput(silent)
         if self.Kind == "Keybind" then self:_emit(self.Library.Input:Label(parsed), silent)
         else self:_emit(self.Value, silent) end
         if self.Render then self:Render() end
@@ -323,7 +324,7 @@ local function bindable(self, options)
     function self:SetMode(mode, silent)
         if mode ~= "Toggle" and mode ~= "Hold" and mode ~= "Always" and mode ~= "Disabled" then return false, "invalid mode" end
         self.BindingMode = mode
-        self:_BindInput()
+        self:_BindInput(silent)
         self:_emit(self.Value, silent)
         if self.Render then self:Render() end
         return true
@@ -390,7 +391,7 @@ function Widgets.Toggle(context, options)
                 if bindingDetail then return false, bindingDetail end
                 self.BindingMode = mode
                 self.Binding = binding
-                self:_BindInput()
+                self:_BindInput(silent)
             end
             normalized = normalized.Value
         end
@@ -398,7 +399,7 @@ function Widgets.Toggle(context, options)
         return true
     end
     function self:Serialize()
-        if self.Binding then return {Value = self.BindingMode ~= "Hold" and self.Value or false, Binding = self:BindingSpec()} end
+        if self.Binding or self.BindingMode ~= "Toggle" then return {Value = self.BindingMode ~= "Hold" and self.Value or false, Binding = self:BindingSpec()} end
         return self.Value
     end
     self:Set(self:_Initial(options.Default == true), true)
@@ -467,6 +468,10 @@ function Widgets.Button(context, options)
     end
     function self:_CompleteHold(hold)
         if self.Hold ~= hold or hold.Activated then return false end
+        if hold.Pointer and not self:_CanInteract(button, hold.Point, false) then
+            self:_CancelHold()
+            return false
+        end
         hold.Activated = true
         self.Scope:Clean("hold-progress")
         self:_SetHoldProgress(1)
@@ -475,7 +480,7 @@ function Widgets.Button(context, options)
     function self:_BeginHold(input)
         if not self.Enabled or self.Destroyed or holdDuration == nil then return false end
         self:_CancelHold()
-        local hold = {Elapsed = 0, StartedAt = os.clock(), Activated = false}
+        local hold = {Elapsed = 0, StartedAt = os.clock(), Activated = false, Pointer = input ~= nil, Point = position(input)}
         self.Hold = hold
         self:_SetHoldProgress(0)
         if holdDuration > 0 then
@@ -488,14 +493,19 @@ function Widgets.Button(context, options)
         end
         if input then
             self.Library.Input:Drag(self, input, function(point)
-                if not point or not Util.Contains(button, point) then self:_CancelHold() end
+                if self.Hold ~= hold then return end
+                local allowed = point and Util.Contains(button, point) and self:_CanInteract(button, point, false)
+                if self.Hold ~= hold then return end
+                if not allowed then self:_CancelHold()
+                else hold.Point = point end
             end, function(point, _, cancelled)
-                local active = self.Hold
-                if not active then return end
+                if self.Hold ~= hold then return end
+                local active = hold
                 if cancelled or not point or not Util.Contains(button, point) then
                     self:_CancelHold()
                     return
                 end
+                active.Point = point
                 if holdDuration == 0 then
                     self:_CompleteHold(active)
                 else
@@ -624,7 +634,8 @@ function Widgets.Dropdown(context, options)
     function self:Render()
         local values = {}
         if self.Multi then for _, value in ipairs(self.Value or {}) do values[#values + 1] = tostring(value) end end
-        selector.Text = (self.Multi and (#values > 0 and table.concat(values, ", ") or "None") or tostring(self.Value or "None")) .. "  ▾"
+        local selected = self.Multi and (#values > 0 and table.concat(values, ", ") or "None") or self.Value
+        selector.Text = (selected == nil and "None" or tostring(selected)) .. "  ▾"
     end
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
@@ -699,7 +710,9 @@ function Widgets.Dropdown(context, options)
         local pointer = pressing(input) and position(input) or nil
         if self:_CanInteract(selector, pointer, pointer ~= nil) then self:Open() end
     end))
-    self:Set(self:_Initial(self.Multi and (options.Default or {}) or options.Default or self.Options[1]), true)
+    local initial = options.Default
+    if initial == nil then initial = self.Multi and {} or self.Options[1] end
+    self:Set(self:_Initial(initial), true)
     return self
 end
 
@@ -748,6 +761,7 @@ function Widgets.ColorPicker(context, options)
     self.Adapter = self.Library.Adapter or self.Library.Native
     self.ControlWidth = 104
     self.Hue = 0
+    self.Saturation = 0
     self._CancelPointer = function()
         self.Library.Input:CancelDrag(self)
     end
@@ -760,8 +774,11 @@ function Widgets.ColorPicker(context, options)
 
     function self:_HSV()
         local hue, saturation, value = self:GetColor():ToHSV()
-        if saturation > 0.0001 then self.Hue = hue end
-        return self.Hue or hue or 0, saturation, value
+        if value > 0.0001 then
+            self.Hue = hue
+            self.Saturation = saturation
+        end
+        return self.Hue or hue or 0, self.Saturation or saturation or 0, value
     end
 
     function self:SetHSV(hue, saturation, value, alpha, silent)
@@ -775,6 +792,7 @@ function Widgets.ColorPicker(context, options)
         value = Util.Clamp(value, 0, 1)
         alpha = Util.Clamp(alpha, 0, 1)
         self.Hue = hue
+        self.Saturation = saturation
         local color = Color3.fromHSV(hue, saturation, value)
         return self:Set({R = color.R, G = color.G, B = color.B, A = alpha}, silent)
     end
@@ -813,8 +831,11 @@ function Widgets.ColorPicker(context, options)
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
         if detail then return false, detail end
-        local hue, saturation = Color3.new(normalized.R, normalized.G, normalized.B):ToHSV()
-        if saturation > 0.0001 then self.Hue = hue end
+        local hue, saturation, value = Color3.new(normalized.R, normalized.G, normalized.B):ToHSV()
+        if value > 0.0001 then
+            self.Hue = hue
+            self.Saturation = saturation
+        end
         self:_emit(normalized, silent)
         self:Render()
         return true
@@ -907,7 +928,8 @@ function Widgets.ColorPicker(context, options)
 
             local function refreshSize()
                 entries.Visible = self.PreciseExpanded == true
-                status.Visible = not entries.Visible
+                status.Visible = true
+                status.Position = UDim2.fromOffset(0, entries.Visible and 340 or 264)
                 precise.Text = entries.Visible and "Hide precise entry" or "Precise entry"
                 popup:Resize(Vector2.new(272, entries.Visible and 376 or 304))
             end
@@ -1026,18 +1048,31 @@ function Widgets.Keybind(context, options)
         button.TextColor3 = self.Library.Theme:Get(self.Active and "TextStrong" or "Text")
     end
     function self:Validate(value)
-        if value == nil or value == "None" then return {Key = "None", Mode = "Toggle"} end
+        local mode = self.BindingMode
+        if type(value) == "table" and rawget(value, "Mode") ~= nil then mode = value.Mode end
+        if not BINDING_MODES[mode] then return nil, "invalid keybind mode" end
+        if value == nil or value == "None" then return {Key = "None", Modifiers = {}, Mode = mode} end
+        if type(value) == "table" and value.Key == "None" then
+            local modifiers = value.Modifiers
+            if modifiers ~= nil and (type(modifiers) ~= "table" or next(modifiers) ~= nil) then return nil, "invalid keybind" end
+            return {Key = "None", Modifiers = {}, Mode = mode}
+        end
         local parsed = self.Library.Input:Parse(value)
-        local mode = type(value) == "table" and value.Mode or self.BindingMode
-        if not parsed and not (type(value) == "table" and value.Key == "None") then return nil, "invalid keybind" end
-        if mode ~= "Toggle" and mode ~= "Hold" and mode ~= "Always" and mode ~= "Disabled" then return nil, "invalid keybind mode" end
-        return value
+        if not parsed then return nil, "invalid keybind" end
+        local key, modifiers = parsed, {}
+        if type(parsed) == "table" then
+            key = parsed.Key
+            modifiers = Util.Copy(parsed.Modifiers)
+        end
+        return {Key = key, Modifiers = modifiers, Mode = mode}
     end
     function self:Set(value, silent)
         local normalized, detail = self:Validate(value)
         if detail then return false, detail end
-        if type(normalized) == "table" and normalized.Mode then self.BindingMode = normalized.Mode end
-        return self:SetKeybind(type(normalized) == "table" and normalized.Key == "None" and nil or normalized, silent)
+        local binding
+        if normalized.Key ~= "None" then binding = {Key = normalized.Key, Modifiers = normalized.Modifiers} end
+        self.BindingMode = normalized.Mode
+        return self:SetKeybind(binding, silent)
     end
     function self:Get() return self.Library.Input:Label(self.Binding) end
     function self:Serialize() return self:BindingSpec() end

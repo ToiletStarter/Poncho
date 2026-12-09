@@ -48,13 +48,16 @@ return function(library, tab)
     controls.Delete = profiles:Button({Name = "Delete selected", Text = "Delete...", Callback = function()
         local selected = controls.Profiles:Get()
         confirm("Delete profile '" .. selected .. "'?", function()
-            if library.PendingSave then library.PendingSave:Cancel(); library.PendingSave = nil end
+            local active = library.Config.Profile
+            if string.lower(active) == string.lower(selected) then
+                report(false, "Load another profile before deleting the active profile")
+                return
+            end
             local ok = library.Config:Delete(selected)
             if ok and library.Config:GetAutoload() == selected then
                 local cleared, reason = library:ClearAutoload()
                 if not cleared then report(false, "Profile deleted, but the startup marker could not be cleared: " .. tostring(reason)); return end
             end
-            if ok and library.Config.Profile == selected then library.Config.Profile = "default" end
             report(ok, ok and ("Deleted " .. selected) or "Profile deletion was not verified")
         end)
     end})
@@ -98,7 +101,8 @@ return function(library, tab)
     controls.MenuKey = input:Keybind({Name = "Menu key", Default = library.ToggleKey, NoConfig = true})
     controls.MenuKey:OnChanged(function() library:SetToggleKey(controls.MenuKey:GetBinding()) end)
     controls.Speed = input:Slider({Name = "Motion speed", Min = 0.25, Max = 3, Step = 0.05, Decimals = 2, Default = library.Flags.AnimationSpeed, NoConfig = true, Callback = function(value) library:SetStyle({AnimationSpeed = value}) end})
-    controls.ReducedMotion = input:Toggle({Name = "Reduced motion", Default = library.Flags.DisableAnimations, NoConfig = true, Callback = function(value) library:SetStyle({DisableAnimations = value}) end})
+    controls.RespectReducedMotion = input:Toggle({Name = "Respect Roblox reduced motion", Default = library.Flags.RespectReducedMotion ~= false, NoConfig = true, Callback = function(value) library:SetStyle({RespectReducedMotion = value}) end})
+    controls.ReducedMotion = input:Toggle({Name = "Reduced motion", Default = library.ManualDisableAnimations == true, NoConfig = true, Callback = function(value) library:SetStyle({DisableAnimations = value}) end})
     input:Button({Name = "Find any control", Text = "Search...", Callback = function() library:OpenCommandPalette() end})
     local diagnostics = tab:Section({Name = "Diagnostics"})
     controls.Diagnostics = diagnostics:Label({Name = "Resources", Text = "Resource counters", Height = 60})
@@ -115,6 +119,9 @@ return function(library, tab)
     if tab.Tab then visibility[#visibility + 1] = tab.Tab.Page end
     for _, instance in ipairs(visibility) do scope:Give(instance:GetPropertyChangedSignal("Visible"):Connect(updateDiagnostics)) end
     updateDiagnostics()
+    scope:Give(library.Signals.ToggleKeyChanged:Connect(function(binding)
+        controls.MenuKey:SetKeybind(binding, true)
+    end))
     scope:Give(library.Theme.Changed:Connect(function()
         controls.Preset:Set(library.Theme.Preset, true)
         controls.Accent:Set(library.Theme:Get("Accent"), true)
@@ -128,7 +135,8 @@ return function(library, tab)
         controls.Scale:Set(library.Style.Scale, true)
         controls.Transparency:Set(library.Style.BackgroundTransparency or 0, true)
         controls.Speed:Set(library.Flags.AnimationSpeed, true)
-        controls.ReducedMotion:Set(library.Flags.DisableAnimations, true)
+        controls.RespectReducedMotion:Set(library.Flags.RespectReducedMotion ~= false, true)
+        controls.ReducedMotion:Set(library.ManualDisableAnimations == true, true)
     end))
     return controls
 end

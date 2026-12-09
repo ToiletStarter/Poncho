@@ -77,14 +77,24 @@ return function(Animation, context)
             local frame = make("Frame")
             local base = UDim2.fromOffset(20, 30)
             frame.Position = base; frame.Rotation = 7
+            animation._services.UserInputService = {GetMouseLocation = function() return Vector2.new(0, 0) end}
+            local originalEvery = animation._every
+            animation._every = function(_, callback)
+                local ticker = {Disconnected = false}
+                function ticker:Disconnect() self.Disconnected = true end
+                callback(1 / 60)
+                return ticker
+            end
             local parallax = animation:Parallax(frame, {})
-            task.wait()
+            assert(frame.Position ~= base or frame.Rotation ~= 7, "parallax target never changed before cleanup")
             parallax:Disconnect()
+            animation._every = originalEvery
             assert(frame.Position == base and frame.Rotation == 7)
             local viewport = make("ViewportFrame")
             local camera = make("Camera"); camera.Parent = viewport
             viewport.CurrentCamera = camera
             local model = make("Model")
+            local originalChildCount = #viewport:GetChildren()
             model.Archivable = false
             local orbit = animation:OrbitViewport(viewport, model, {})
             assert(orbit.Camera ~= nil and orbit.Model ~= model)
@@ -93,10 +103,34 @@ return function(Animation, context)
             orbit:Stop()
             assert(viewport.CurrentCamera == camera)
             assert(model.Parent ~= nil)
-            assert(orbit.Model.Parent == nil)
+            assert(#viewport:GetChildren() == originalChildCount, "orbit left its owned camera or clone in the viewport")
             animation:StopAll()
             local snapshot = animation:Snapshot()
             assert(snapshot.Connections == 0 and snapshot.Tweens == 0 and snapshot.Springs == 0)
         end)
+    end)
+    context.test("newer orbit keeps camera ownership and restores the caller camera", function()
+        withAnimation(function(animation, make)
+            local viewport = make("ViewportFrame")
+            local callerCamera = make("Camera")
+            local readable = pcall(function()
+                return viewport.CurrentCamera
+            end)
+            if readable then
+                callerCamera.Parent = viewport
+                viewport.CurrentCamera = callerCamera
+            else
+                viewport = make("Folder")
+                callerCamera.Parent = viewport
+                rawset(viewport, "CurrentCamera", callerCamera)
+            end
+            local first = animation:OrbitViewport(viewport, nil, {})
+            local second = animation:OrbitViewport(viewport, nil, {})
+            assert(first and second and viewport.CurrentCamera == second.Camera, "newer orbit did not take the viewport camera")
+            first:Stop()
+            assert(viewport.CurrentCamera == second.Camera, "older orbit restored over a newer orbit")
+            second:Stop()
+            assert(viewport.CurrentCamera == callerCamera, "newer orbit did not restore the caller camera")
+        end, {DisableAnimations = true})
     end)
 end

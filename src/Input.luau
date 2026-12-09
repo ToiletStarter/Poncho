@@ -391,13 +391,12 @@ function Input.Normalize(self, value)
         return value
     end
     local userInputType = value.UserInputType
-    local category, name = enumDetails(userInputType)
-    if category == "UserInputType" and name == "Keyboard" then
-        if enumDetails(value.KeyCode) ~= nil then
-            return value.KeyCode
-        end
-    end
+    local category = enumDetails(userInputType)
     if category == "UserInputType" then
+        local keyCode = value.KeyCode
+        if isBindable(keyCode) then
+            return keyCode
+        end
         return userInputType
     end
     if enumDetails(value.KeyCode) ~= nil then
@@ -559,6 +558,36 @@ function Input:Matches(input, binding)
         end
     end
     return true
+end
+
+function Input:_bindingHeld(binding)
+    local key, modifiers = bindingParts(binding)
+    if key == nil or not self:_isHeld(key) then
+        return false
+    end
+    for _, modifier in ipairs(modifiers) do
+        if not self:_isHeld(modifier) then
+            return false
+        end
+    end
+    return true
+end
+
+function Input:_bindingIncludes(input, binding)
+    local key, modifiers = bindingParts(binding)
+    local normalized = self:Normalize(input)
+    if key == nil or normalized == nil then
+        return false
+    end
+    if normalized == key then
+        return true
+    end
+    for _, modifier in ipairs(modifiers) do
+        if normalized == modifier then
+            return true
+        end
+    end
+    return false
 end
 
 function Input:_primaryMatches(input, binding)
@@ -749,7 +778,6 @@ end
 
 function Input:Capture(callback, blacklist, options)
     options = options or {}
-    self:CancelCapture("Replaced")
     local capture = {
         Callback = callback,
         Blacklist = blacklist or {},
@@ -757,6 +785,7 @@ function Input:Capture(callback, blacklist, options)
         Previous = options.Previous,
         Active = not self.Destroyed,
     }
+    local previous = self.Capturing
     if capture.Active then
         self.Capturing = capture
         local timeout = tonumber(options.Timeout) or 8
@@ -764,6 +793,9 @@ function Input:Capture(callback, blacklist, options)
             capture.Timeout = self:_delay(timeout, function()
                 self:_finishCapture(capture, true, nil, nil, "Timeout")
             end, capture)
+        end
+        if previous ~= nil then
+            self:_finishCapture(previous, true, nil, nil, "Replaced")
         end
     end
     local selfDispatcher = self
@@ -825,19 +857,7 @@ function Input:_handleCaptureBegan(input)
 end
 
 function Input:_sameTouch(drag, input)
-    if input == drag.Input then
-        return true
-    end
-    if type(input) ~= "table" then
-        return false
-    end
-    if drag.TouchId ~= nil and rawget(input, "TouchId") ~= nil then
-        return drag.TouchId == rawget(input, "TouchId")
-    end
-    if drag.PointerId ~= nil and rawget(input, "PointerId") ~= nil then
-        return drag.PointerId == rawget(input, "PointerId")
-    end
-    return false
+    return input == drag.Input
 end
 
 function Input:_matchesDragMove(drag, input)
@@ -886,8 +906,6 @@ function Input:Drag(owner, initialInput, onMove, onEnd)
         Owner = owner,
         Input = initialInput,
         InputType = initialInput and initialInput.UserInputType,
-        TouchId = type(initialInput) == "table" and rawget(initialInput, "TouchId") or nil,
-        PointerId = type(initialInput) == "table" and rawget(initialInput, "PointerId") or nil,
         IsTouch = name == "Touch",
         OnMove = onMove,
         OnEnd = onEnd,
@@ -938,19 +956,19 @@ function Input:_handleBegan(input, processed)
         table.insert(records, record)
     end
     for _, record in ipairs(records) do
-        if record.Active and record.Binding ~= nil and (not suppressed or record.Metadata.AllowProcessed == true) and self:Matches(input, record.Binding) then
-            if record.Mode == "Press" then
-                self:_queue(record, "Callback", input, processed, "Began", true)
-            elseif record.Mode == "Hold" then
-                if not record.Down then
+        if record.Active and record.Binding ~= nil and (not suppressed or record.Metadata.AllowProcessed == true) then
+            if record.Mode == "Hold" then
+                if not record.Down and self:_bindingIncludes(input, record.Binding) and self:_bindingHeld(record.Binding) then
                     record.Down = true
                     record.ActiveState = true
                     record.LastInput = input
                     record.LastProcessed = processed
                     self:_queue(record, "Callback", input, processed, "Began", true)
                 end
-            elseif record.Mode == "Toggle" then
-                if not record.Down then
+            elseif self:Matches(input, record.Binding) then
+                if record.Mode == "Press" then
+                    self:_queue(record, "Callback", input, processed, "Began", true)
+                elseif record.Mode == "Toggle" and not record.Down then
                     record.Down = true
                     record.ActiveState = not record.ActiveState
                     self:_queue(record, "Callback", input, processed, "Began", record.ActiveState)
@@ -970,12 +988,23 @@ function Input:_handleEnded(input, processed)
         table.insert(records, record)
     end
     for _, record in ipairs(records) do
-        if record.Active and self:_primaryMatches(input, record.Binding) then
-            if record.Mode == "Hold" and record.ActiveState then
-                self:_stopHold(record, input, processed)
-            elseif record.Mode == "Toggle" then
-                record.Down = false
+        if record.Active and record.Mode == "Hold" and record.ActiveState then
+            local shouldRelease = self:_primaryMatches(input, record.Binding)
+            if not shouldRelease then
+                local _, modifiers = bindingParts(record.Binding)
+                local released = self:Normalize(input)
+                for _, modifier in ipairs(modifiers) do
+                    if modifier == released then
+                        shouldRelease = true
+                        break
+                    end
+                end
             end
+            if shouldRelease then
+                self:_stopHold(record, input, processed)
+            end
+        elseif record.Active and record.Mode == "Toggle" and self:_primaryMatches(input, record.Binding) then
+            record.Down = false
         end
     end
     self:_setHeld(input, false)
@@ -1061,10 +1090,10 @@ function Input:Destroy()
     if self.Destroyed then
         return
     end
+    self.Destroyed = true
     self:_releaseHolds(nil, true)
     self:CancelCapture("Destroyed")
     self:CancelDrag()
-    self.Destroyed = true
     for _, connection in ipairs(self.Connections) do
         release(connection)
     end

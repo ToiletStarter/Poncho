@@ -107,13 +107,13 @@ return function(Input, context)
         }
     end
 
-    local function pointer(inputType, position, touchId)
-        return {
+    local function pointer(inputType, position)
+        local input = {
             UserInputType = inputType,
             KeyCode = nil,
             Position = position,
-            TouchId = touchId,
         }
+        return input, function(nextPosition) input.Position = nextPosition end
     end
 
     local function contains(values, target)
@@ -247,6 +247,129 @@ return function(Input, context)
         assert(separateHold:GetState() == false, "destroyed dispatcher handles must report false state")
     end)
 
+    context.test("hold chords release when a required modifier rises", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local states = {}
+        local hold = dispatcher:Bind("Ctrl+K", function(_, _, _, phase, state)
+            table.insert(states, {Phase = phase, State = state})
+        end, {Mode = "Hold"})
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.K), false)
+        runtime:Flush()
+        assert(hold:GetState() == true, "chord hold did not activate")
+        service.InputEnded:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        runtime:Flush()
+        assert(hold:GetState() == false, "releasing a required modifier left the hold active")
+        assert(#states == 2 and states[2].Phase == "Ended" and states[2].State == false, "modifier release did not publish one hold end")
+        service.InputEnded:Fire(keyboard(Enum.KeyCode.K), false)
+        runtime:Flush()
+        assert(#states == 2, "primary release double-published a completed chord hold")
+        dispatcher:Destroy()
+    end)
+
+    context.test("hold chords rearm when all components are held again", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local states = {}
+        local hold = dispatcher:Bind("Ctrl+K", function(_, _, _, _, state)
+            states[#states + 1] = state
+        end, {Mode = "Hold"})
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.K), false)
+        runtime:Flush()
+        service.InputEnded:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        runtime:Flush()
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.LeftControl), false)
+        runtime:Flush()
+        assert(hold:GetState() == true and #states == 3 and states[3] == true, "re-pressing a required modifier did not rearm the chord hold")
+        dispatcher:Destroy()
+    end)
+
+    context.test("gamepad key codes bind and capture through actual gamepad input", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local gamepad = {
+            UserInputType = Enum.UserInputType.Gamepad1,
+            KeyCode = Enum.KeyCode.ButtonA,
+        }
+        assert(Input.Parse("ButtonA") == Enum.KeyCode.ButtonA, "gamepad button did not parse")
+        assert(dispatcher:Normalize(gamepad) == Enum.KeyCode.ButtonA, "gamepad input did not normalize to its key code")
+        local activated = 0
+        dispatcher:Bind("ButtonA", function()
+            activated += 1
+        end)
+        service.InputBegan:Fire(gamepad, false)
+        runtime:Flush()
+        assert(activated == 1, "gamepad binding did not receive its matching input")
+        local captured
+        dispatcher:Capture(function(binding)
+            captured = binding
+        end)
+        service.InputBegan:Fire(gamepad, false)
+        assert(captured == Enum.KeyCode.ButtonA, "gamepad input did not complete capture")
+        dispatcher:Destroy()
+    end)
+
+    context.test("capture replacement leaves a callback-created capture current", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local nested
+        dispatcher:Capture(function() end, nil, {
+            OnCancel = function(_, reason)
+                assert(reason == "Replaced", "unexpected original capture cancellation")
+                nested = dispatcher:Capture(function() end)
+            end,
+        })
+        local replacement = dispatcher:Capture(function() end)
+        assert(nested ~= nil and nested:Cancel() == true, "capture created during replacement was orphaned")
+        assert(replacement:Cancel() == false, "superseded replacement token remained current")
+        dispatcher:Destroy()
+        assert(dispatcher.Capturing == nil and dispatcher.Destroyed, "capture dispatcher did not finish teardown")
+    end)
+
+    context.test("destroy rejects capture and drag created by cancellation callbacks", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local replacementCapture
+        local replacementDrag
+        dispatcher:Capture(function() end, nil, {
+            OnCancel = function(_, reason)
+                assert(reason == "Destroyed", "destroy used the wrong capture cancellation reason")
+                replacementCapture = dispatcher:Capture(function() end)
+            end,
+        })
+        dispatcher:Drag("original", pointer(Enum.UserInputType.MouseButton1, {X = 1, Y = 1}), function() end, function(_, _, cancelled)
+            assert(cancelled, "destroy did not cancel the original drag")
+            replacementDrag = dispatcher:Drag("replacement", pointer(Enum.UserInputType.MouseButton1, {X = 2, Y = 2}), function() end)
+        end)
+        dispatcher:Destroy()
+        assert(dispatcher.Capturing == nil and dispatcher.Dragging == nil, "destroy retained a callback-created input owner")
+        assert(replacementCapture and not replacementCapture.Capture.Active, "destroy admitted a callback-created capture")
+        assert(replacementDrag and not replacementDrag.Drag.Active, "destroy admitted a callback-created drag")
+        assert(replacementCapture:Cancel() == false and replacementDrag:Cancel() == false, "destroyed tokens remained cancellable")
+        assert(#dispatcher.Connections == 0, "destroy did not release input listeners")
+    end)
+
+    context.test("capture completion preserves a fresh capture opened by its callback", function()
+        local runtime, service = makeRuntime()
+        local dispatcher = Input.new(runtime)
+        dispatcher:Start()
+        local replacement
+        dispatcher:Capture(function()
+            replacement = dispatcher:Capture(function() end)
+        end)
+        service.InputBegan:Fire(keyboard(Enum.KeyCode.K), false)
+        assert(replacement ~= nil and dispatcher.Capturing == replacement.Capture, "completion wiped the fresh capture")
+        assert(replacement:Cancel() == true and dispatcher.Capturing == nil, "fresh capture did not own its normal cancellation")
+        dispatcher:Destroy()
+    end)
+
     context.test("deferred callbacks cannot survive disconnect or destruction", function()
         local runtime, service = makeRuntime()
         local dispatcher = Input.new(runtime)
@@ -358,19 +481,23 @@ return function(Input, context)
         assert(mouseToken:Cancel() == false, "completed drag token must be inert")
         local touchMoves = 0
         local touchEnds = {}
-        local touchStart = pointer(Enum.UserInputType.Touch, {X = 1, Y = 1}, "first")
+        local touchStart, moveTouch = pointer(Enum.UserInputType.Touch, {X = 1, Y = 1})
         local touchToken = dispatcher:Drag("touch", touchStart, function(position)
             touchMoves += 1
             assert(position.X == 3, "touch move must use matching touch position")
         end, function(position, _, cancelled)
             table.insert(touchEnds, {Position = position, Cancelled = cancelled})
         end)
-        service.InputChanged:Fire(pointer(Enum.UserInputType.Touch, {X = 2, Y = 2}, "other"), false)
-        service.InputChanged:Fire(pointer(Enum.UserInputType.Touch, {X = 3, Y = 3}, "first"), false)
-        service.InputEnded:Fire(pointer(Enum.UserInputType.Touch, {X = 4, Y = 4}, "other"), false)
+        local otherTouch = pointer(Enum.UserInputType.Touch, {X = 2, Y = 2})
+        service.InputChanged:Fire(otherTouch, false)
+        service.InputEnded:Fire(otherTouch, false)
+        moveTouch({X = 3, Y = 3})
+        service.InputChanged:Fire(touchStart, false)
         assert(touchMoves == 1 and #touchEnds == 0, "touch drag must ignore other touch identities")
-        touchToken:Disconnect()
-        assert(#touchEnds == 1 and touchEnds[1].Position.X == 3 and touchEnds[1].Cancelled == true, "drag Disconnect must cancel at the last matching position")
+        moveTouch({X = 4, Y = 4})
+        service.InputEnded:Fire(touchStart, false)
+        assert(#touchEnds == 1 and touchEnds[1].Position.X == 4 and touchEnds[1].Cancelled == false, "touch release must end the drag that received the start")
+        assert(touchToken:Disconnect() == false, "completed touch token must be inert")
         local hold = dispatcher:Bind("H", function() end, {Mode = "Hold"})
         local toggle = dispatcher:Bind("T", function() end, {Mode = "Toggle"})
         service.InputBegan:Fire(keyboard(Enum.KeyCode.H), false)

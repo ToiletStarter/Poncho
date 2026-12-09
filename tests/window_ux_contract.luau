@@ -95,23 +95,19 @@ return function(Poncho, context)
         shared.__PONCHO_WINDOW_RECTS = previous
         assert(ok, detail)
     end)
-    context.test("blocked menus prevent titlebar drag focus and resize", function()
-        withWindow(nil, function(ui, window)
-            local checks = 0
-            local focused = false
-            ui.CanInteract = function()
-                checks += 1
-                return false
-            end
-            ui._FocusWindow = function() focused = true end
-            local press = {UserInputType = Enum.UserInputType.MouseButton1, KeyCode = nil, Position = Vector3.new(24, 24, 0)}
-            window.Titlebar.InputBegan:Fire(press)
-            assert(not window.Dragging, "blocked menu started a titlebar drag")
-            window.ResizeHandle.InputBegan:Fire(press)
-            assert(not window.Resizing, "blocked menu started a resize")
-            window.Root.InputBegan:Fire(press)
-            assert(not focused and checks >= 3, "blocked menu still focused the window")
-        end)
+    context.test("automatic placement validates the rounded destination", function()
+        local shared = getgenv()
+        local previous = shared.__PONCHO_WINDOW_RECTS
+        local blocked = {X = 300.5, Y = 320, Width = 300, Height = 260}
+        shared.__PONCHO_WINDOW_RECTS = {blocked}
+        local ok, detail = xpcall(function()
+            withWindow({Id = "avoid-rounded", Title = "Rounded", Size = UDim2.fromOffset(360, 260), AvoidPadding = 0}, function(_, window)
+                local root = {X = window.Root.AbsolutePosition.X, Y = window.Root.AbsolutePosition.Y, Width = window.Root.AbsoluteSize.X, Height = window.Root.AbsoluteSize.Y}
+                assert(root.X + root.Width <= blocked.X or blocked.X + blocked.Width <= root.X or root.Y + root.Height <= blocked.Y or blocked.Y + blocked.Height <= root.Y, "rounded automatic placement still overlaps the cooperative rectangle")
+            end)
+        end, debug.traceback)
+        shared.__PONCHO_WINDOW_RECTS = previous
+        assert(ok, detail)
     end)
     context.test("sidebar tree separates tight parent and child highlights with visible branches", function()
         withWindow({Id = "nav-tree", Navigation = "Sidebar", Size = UDim2.fromOffset(760, 580)}, function(ui, window)

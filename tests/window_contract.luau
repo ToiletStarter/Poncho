@@ -105,4 +105,70 @@ return function(Poncho, context)
             assert(ui:GetTheme().Window == before)
         end)
     end)
+
+    context.test("custom widget rollback leaves unrelated windows outside its failed scope", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Custom"}):Section({Name = "Factory"})
+            local failedRoot
+            local independent
+            ui:RegisterWidget("ScopedFailure", function(context)
+                failedRoot = Instance.new("Frame")
+                failedRoot.Parent = context.Container
+                independent = ui:CreateWindow({Id = "independent-during-failure", Title = "Independent", Size = UDim2.fromOffset(360, 240)})
+                context.Scope:Give(failedRoot)
+                error("scoped factory failure")
+            end)
+            assert(not pcall(function() section:Widget("ScopedFailure") end), "failed custom factory unexpectedly succeeded")
+            local retained = false
+            for _, candidate in ipairs(ui.Windows) do if candidate == independent then retained = true end end
+            assert(failedRoot.Parent == nil, "failed factory resources were not released")
+            assert(retained and independent.Root.Parent == ui.WindowLayer and not independent.Destroyed, "rollback destroyed an unrelated independently owned window")
+            independent:Destroy()
+        end)
+    end)
+
+    context.test("custom rollback preserves independently registered widgets", function()
+        withWindow(function(ui, window)
+            local tab = window:Tab({Name = "Independent widgets"})
+            local section = tab:Section({Name = "Factory"})
+            local other = tab:Section({Name = "Other"})
+            local independent
+            ui:RegisterWidget("WidgetFailure", function()
+                independent = other:Toggle({Name = "Independent", Flag = "independent-widget", Default = false})
+                error("widget factory failure")
+            end)
+            assert(not pcall(function() section:Widget("WidgetFailure") end), "failed custom widget factory unexpectedly succeeded")
+            assert(independent and independent.Root.Parent ~= nil and not independent.Destroyed and ui:GetWidget("independent-widget") == independent, "rollback destroyed an independently registered widget")
+        end)
+    end)
+
+    context.test("custom construction aborts when its section is destroyed", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Destroyed section"}):Section({Name = "Factory"})
+            local existing = section:Toggle({Name = "Existing", Flag = "destroyed-existing", Default = false})
+            local before = #ui.Widgets
+            ui:RegisterWidget("DestroySection", function(context)
+                local root = Instance.new("Frame")
+                root.Parent = context.Container
+                context.Section:Destroy()
+                return {Root = root, Refresh = function() end, Destroy = function() root:Destroy() end}
+            end)
+            assert(not pcall(function() section:Widget("DestroySection", {Flag = "destroyed-section"}) end), "custom construction survived its destroyed section")
+            assert(section.Destroyed and section.Scope.Destroyed and existing.Destroyed and #ui.Widgets == before - 1 and ui:GetWidget("destroyed-existing") == nil and ui:GetWidget("destroyed-section") == nil, "destroyed section retained live scope or widgets")
+        end)
+    end)
+
+    context.test("custom construction reclaims raw layer roots from its failed transaction", function()
+        withWindow(function(ui, window)
+            local section = window:Tab({Name = "Layer roots"}):Section({Name = "Factory"})
+            local orphan
+            ui:RegisterWidget("LayerFailure", function(context)
+                orphan = Instance.new("Frame")
+                orphan.Parent = context.Library.Layer
+                error("layer root failure")
+            end)
+            assert(not pcall(function() section:Widget("LayerFailure") end), "failed layer-root factory unexpectedly succeeded")
+            assert(orphan.Parent == nil, "failed construction retained its raw layer root")
+        end)
+    end)
 end

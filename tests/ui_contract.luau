@@ -55,13 +55,12 @@ return function(Poncho, context)
         options.AutoLoad = false
         options.AutoSave = false
         options.Intro = false
-        return Poncho.new(options), options.Name
+        local rootsBefore = rootCount(options.Name)
+        return Poncho.new(options), options.Name, rootsBefore
     end
 
     local function withUi(label, callback, extra)
-        local ui, name = makeUi(label, extra)
-        local before = rootCount(name) - 1
-        assert(before >= 0, "owned root count underflow before " .. label)
+        local ui, name, before = makeUi(label, extra)
         assert(rootCount(name) == before + 1, "library did not create exactly one owned root for " .. label)
 
         local ok, detail = xpcall(function()

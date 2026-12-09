@@ -1,9 +1,32 @@
 local FS = require("@lune/fs")
 local Luau = require("@lune/luau")
 local Roblox = require("@lune/roblox")
+local Serde = require("@lune/serde")
 local Mock = require("./mock_ui")
 
-local environment = Mock.environment()
+local environment, warnings = Mock.environment()
+local original = environment.game.GetService
+local shared, files, clipboard = {}, {}, ""
+local parent = Mock.instance("Folder")
+environment.getgenv = function() return shared end
+environment.gethui = function() return parent end
+environment.makefolder = function() end
+environment.isfolder = function() return true end
+environment.readfile = function(path) assert(files[path], "missing fixture file"); return files[path] end
+environment.writefile = function(path, value) files[path] = value end
+environment.isfile = function(path) return files[path] ~= nil end
+environment.delfile = function(path) files[path] = nil end
+environment.listfiles = function(folder) local result = {}; for path in pairs(files) do if path:sub(1, #folder + 1) == folder .. "/" then result[#result + 1] = path end end; return result end
+environment.setclipboard = function(value) clipboard = value end
+environment.getclipboard = function() return clipboard end
+environment.game.PlaceId = 0
+function environment.game:GetService(name)
+    if name == "TextService" then return {GetTextBoundsAsync = function(_, params) local height, widest = 0, 0; for line in (params.Text .. "\n"):gmatch("(.-)\n") do local width = #line * params.Size * 0.5; local available = math.max(1, params.Width); height += math.max(1, math.ceil(width / available)) * params.Size * 1.3; widest = math.max(widest, math.min(available, width)) end; return Roblox.Vector2.new(widest, height) end} end
+    if name == "HttpService" then return {JSONEncode = function(_, value) return Serde.encode("json", value) end, JSONDecode = function(_, value) return Serde.decode("json", value) end} end
+    return original(self, name)
+end
+environment.TweenInfo = {new = function(...) return {...} end}
+
 local modules = {}
 local function loadModule(name)
     if modules[name] then
@@ -178,6 +201,21 @@ test("reflow and resize recompute effective scale while preserving requested siz
     library:Destroy()
 end)
 
+test("modal backdrop tracks its center target during reflow", function()
+    local library = makeLibrary()
+    local owner = makeOwner(library)
+    local target = Util.Create("Frame", {Position = U2.fromOffset(100, 120), Size = U2.fromOffset(300, 200)}, library.Layer)
+    local record = library.Popup:Open(owner, nil, V2.new(180, 120), function()
+    end, {Modal = true, Center = true, CenterTarget = target})
+    assert(record and record.Backdrop, "modal popup did not create a backdrop")
+    assert(record.Backdrop.Position == U2.fromOffset(100, 120) and record.Backdrop.Size == U2.fromOffset(300, 200), "modal backdrop did not use initial target bounds")
+    target.Position = U2.fromOffset(240, 260)
+    target.Size = U2.fromOffset(320, 220)
+    library.Popup:Reflow()
+    assert(record.Backdrop.Position == U2.fromOffset(240, 260) and record.Backdrop.Size == U2.fromOffset(320, 220), "modal backdrop did not follow its moved center target")
+    library:Destroy()
+end)
+
 local function errorCount(errors, needle)
     local count = 0
     for _, detail in ipairs(errors) do
@@ -243,6 +281,62 @@ test("throwing close callbacks cannot block popup cleanup", function()
     assert(errorCount(library.Errors, "destroy close callback") == 1, "destroy close callback error was not reported exactly once")
     assert(library.Popup.Active == nil and #library.Popup.Entries == 0 and owner.Scope:Count() == 0 and library.Runtime:ActiveCount() == 0, "global popup cleanup leaked ownership or runtime work")
     library:Destroy()
+end)
+
+test("reentrant closing destroys a popup once", function()
+    local library = makeLibrary()
+    local owner = makeOwner(library)
+    local closed = 0
+    local record
+    record = library.Popup:Open(owner, nil, V2.new(180, 120), function()
+    end, {
+        OnClosing = function()
+            record:Destroy()
+        end,
+        OnClose = function()
+            closed += 1
+        end,
+    })
+    assert(record ~= nil, "reentrant popup did not open")
+    record:Destroy()
+    assert(record.Destroyed and closed == 1 and library.Popup.Active == nil and #library.Popup.Entries == 0, "reentrant destruction finalized the popup more than once")
+    library:Destroy()
+end)
+
+test("destroyed owners reject popup construction", function()
+    local library = makeLibrary()
+    local owner = makeOwner(library)
+    owner.Scope:Destroy()
+    local opened, record = pcall(function()
+        return library.Popup:Open(owner, nil, V2.new(180, 120), function()
+        end)
+    end)
+    assert(opened and record == nil and library.Popup.Active == nil and #library.Popup.Entries == 0, "popup construction through a destroyed owner escaped its lifecycle guard")
+    library:Destroy()
+end)
+
+test("fixture signals enforce blocked window interaction gates", function()
+    local Core = loadModule("Core")
+    local ui = Core.new({Name = "PopupReviewWindow", ConfigNamespace = "popup_review_window", AutoLoad = false, AutoSave = false, Intro = false, DisableAnimations = true, SessionKey = false})
+    ui.Layer.Size = U2.fromOffset(1000, 900)
+    local window = ui:CreateWindow({Id = "fixture-window", Title = "Fixture window", Size = U2.fromOffset(500, 360)})
+    local checks = 0
+    local focused = false
+    ui.CanInteract = function()
+        checks += 1
+        return false
+    end
+    ui._FocusWindow = function()
+        focused = true
+    end
+    local press = {UserInputType = Roblox.Enum.UserInputType.MouseButton1, KeyCode = nil, Position = Roblox.Vector3.new(24, 24, 0)}
+    window.Titlebar.InputBegan:Fire(press)
+    assert(not window.Dragging, "blocked fixture menu started a titlebar drag")
+    window.ResizeHandle.InputBegan:Fire(press)
+    assert(not window.Resizing, "blocked fixture menu started a resize")
+    window.Root.InputBegan:Fire(press)
+    assert(not focused and checks >= 3, "blocked fixture menu still focused the window")
+    ui:Unload()
 end)
 
 print("POPUP_REVIEW_RESULT", passed, failed)

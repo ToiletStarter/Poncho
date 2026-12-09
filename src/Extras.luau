@@ -441,9 +441,9 @@ function Extras.KeybindList(library, options)
 
     function handle:_ScheduleRefresh()
         self.Scope:Clean("keybind-refresh")
-        if self.Destroyed or not root.Visible or not visible(library) or not library.Runtime then return end
+        if self.Destroyed or not self.Enabled or not visible(library) or not library.Runtime then return end
         local ticket = library.Runtime:Delay(self.PollInterval, function()
-            if self.Destroyed or not root.Visible or not visible(library) then return end
+            if self.Destroyed or not self.Enabled or not visible(library) then return end
             self:Refresh(false)
             self:_ScheduleRefresh()
         end)
@@ -987,18 +987,50 @@ function Extras.Viewport(library, parent, options)
 
     function handle:Fit()
         if self.Destroyed then return false, "viewport preview is destroyed" end
-        local center, size = Vector3.new(0, 0, 0), Vector3.new(4, 4, 4)
+        local minimum, maximum
+        local function include(center, size)
+            if typeof(center) ~= "Vector3" or typeof(size) ~= "Vector3" then return end
+            local half = size * 0.5
+            local lower, upper = center - half, center + half
+            if minimum then
+                minimum = Vector3.new(math.min(minimum.X, lower.X), math.min(minimum.Y, lower.Y), math.min(minimum.Z, lower.Z))
+                maximum = Vector3.new(math.max(maximum.X, upper.X), math.max(maximum.Y, upper.Y), math.max(maximum.Z, upper.Z))
+            else
+                minimum, maximum = lower, upper
+            end
+        end
+        local function includePart(part)
+            local center = getProperty(part, "Position")
+            if typeof(center) ~= "Vector3" then
+                local cframe = getProperty(part, "CFrame")
+                center = typeof(cframe) == "CFrame" and cframe.Position or nil
+            end
+            include(center, getProperty(part, "Size"))
+        end
         if self.Model then
             local ok, cframe, bounds = pcall(function() return self.Model:GetBoundingBox() end)
             if ok and typeof(cframe) == "CFrame" and typeof(bounds) == "Vector3" then
-                center, size = cframe.Position, bounds
+                include(cframe.Position, bounds)
+            else
+                local descendants = self.Model:GetDescendants()
+                for _, descendant in ipairs(descendants) do if isA(descendant, "BasePart") then includePart(descendant) end end
             end
         end
-        local fieldOfView = clampNumber(getProperty(camera, "FieldOfView"), 70, 20, 110)
+        for _, primitive in ipairs(self.Primitives) do
+            if primitive.Parent and isA(primitive, "BasePart") then includePart(primitive) end
+        end
+        local center, size = Vector3.new(0, 0, 0), Vector3.new(4, 4, 4)
+        if minimum then
+            center = (minimum + maximum) * 0.5
+            size = maximum - minimum
+        end
+        local targetCamera = getProperty(frame, "CurrentCamera")
+        if not isA(targetCamera, "Camera") then targetCamera = camera end
+        local fieldOfView = clampNumber(getProperty(targetCamera, "FieldOfView"), 70, 20, 110)
         local radius = math.max(2, math.max(size.X, size.Y, size.Z) * 0.65)
         local distance = radius / math.tan(math.rad(fieldOfView * 0.5)) * 1.5
         local position = center + Vector3.new(distance, distance * 0.55, distance)
-        local ok, detail = pcall(function() camera.CFrame = CFrame.new(position, center) end)
+        local ok, detail = pcall(function() targetCamera.CFrame = CFrame.new(position, center) end)
         return ok, ok and nil or tostring(detail)
     end
 

@@ -109,15 +109,15 @@ def resolve_tool(explicit: str | None, environment: str, fallbacks: Iterable[str
     if supplied:
         direct = Path(supplied).expanduser()
         if direct.is_file():
-            return direct
+            return direct.resolve()
         found = shutil.which(supplied)
         if found:
-            return Path(found)
+            return Path(found).resolve()
         raise FileNotFoundError(environment + " tool was requested but is unavailable: " + supplied)
     for name in fallbacks:
         found = shutil.which(name)
         if found:
-            return Path(found)
+            return Path(found).resolve()
     if required:
         raise FileNotFoundError(environment + " tool is required but was not found")
     return None

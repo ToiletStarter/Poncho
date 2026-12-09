@@ -1,14 +1,14 @@
 # Poncho
 
-Development snapshot: the full feature and visual-polish revision is still in progress. The live preview does not yet demonstrate every requested addition. See [development status and acceptance gates](docs/STATUS.md) for the current scope, unresolved RightShift behavior and execution boundary. Do not treat historical verification below as approval of the unfinished integrated build.
+Development snapshot: current source passes the pinned local compiler/offline gate. All 66 findings from the initial CodeRabbit review have been reconciled against the working tree; a fresh review for the final commit is still pending. The final-source live contract/file pass is currently blocked because the attached Potassium client returns no DataModel output, and this host runs in Windows Session 0 so Roblox screenshots are unavailable. A separate `c7369a3` preview was executed, but it is not this final source generation. No LICENSE file is currently published. See [development status and acceptance gates](docs/STATUS.md).
 
 ## 2.1 release-candidate architecture
 
 A Potassium-oriented Luau interface library. Develop the modular files in `src/`; distribute only `dist/Poncho.luau`.
 
-Potassium-native release candidate with an audited modular core, one-file distribution, Graphite/Slate appearances and optional responsive sidebar navigation. The earlier pointer failures are repaired. See `VERIFICATION.md` for exact tested generations and remaining physical-input/pixel gates; a visual 10/10 is not inferred from construction or compilation.
+Potassium-oriented Luau UI library with 20 modular source modules and a deterministic one-file distribution. The 66 inline findings from the initial review were reconciled against current local HEAD; the refreshed bundle is covered by the pinned local gate. Push, fresh remote CI/review, current-generation native input/file acceptance and rendered pixel inspection are still separate gates.
 
-The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. Graphite and Slate offer the new dark-dashboard direction; Mono, Sky and Warm remain available. RightShift is the default visibility binding and Ctrl+P opens titlebar control search. Physical RightShift acceptance remains a separate final gate; dispatcher-only checks do not certify it.
+The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. All 14 palettes are listed under [Appearance](docs/API.md#style-and-appearance). RightShift is the default visibility binding and Ctrl+P opens titlebar control search. Physical RightShift acceptance remains a separate final gate; dispatcher-only checks do not certify it.
 
 ## Load one file
 
@@ -189,12 +189,12 @@ end)
 subscription:Disconnect()
 ```
 
-- `GetWidget(flag)` returns the live handle. `GetFlag(flag)` and `OnFlagChanged` use its live value type, not a Toggle's persisted keybind envelope. `SetFlag(flag, value, silent)` uses the widget's real validator/setter and rejects unknown flags.
+- `GetWidget(flag)` returns the live handle or nil; `GetFlag(flag)` returns a live value or cached loaded/config value (possibly nil); `OnFlagChanged(flag, callback)` may subscribe before registration; `SetFlag(flag, value, silent)` requires a live registered widget and rejects unknown flags. Getters preserve the widget's live value type, not a Toggle's persisted keybind envelope.
 - `DependsOn(flag, expected)` accepts an exact value or predicate, defaults to `true`, and ANDs multiple dependencies. Internal updates include silent setters and profile commits. Destroying a source flag reevaluates dependents. `ClearDependencies()` removes the observer and restores the caller's explicit visibility choice.
 - `CreateScope()` creates a child cleanup scope. Give it connections, tasks or handles; manual destruction and library unload both release it. `OnUnload(callback)` registers owned cleanup and returns its scope.
 - `SessionKey` defaults to `__PONCHO`; distinct keys isolate independent consumers. `SessionKey = false` explicitly disables singleton replacement. Do not delete arbitrary GUI roots instead of unloading their owners.
 - `RegisterContextAction(name, callback, {AppliesTo = predicate})` returns an idempotent removal token. Adopt it into a scope. Unregistration closes the stale popup, and callback/filter errors reach library diagnostics.
-- `SetAppearance("Graphite" | "Slate" | "Classic")` selects coherent palette/density/radius/borders. `SetTheme` and `SetStyle` remain individually available. Theme imports validate the entire patch, skip unchanged values and deliver one `Theme.Changed` notification per batch; a batch notification has no single role name.
+- `SetAppearance` selects a coherent palette/density/radius/border preset from Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, Nord, Rose, Crimson, Forest, Amber or Violet (`Classic` aliases compact Mono). `SetTheme` and `SetStyle` remain individually available. Theme imports validate the entire patch, skip unchanged values and deliver one `Theme.Changed` notification per batch; a batch notification has no single role name.
 - `window:SetNavigation("Sidebar" | "Tabs")` reuses the same tabs/pages and preserves selection. Sidebars fall back to tabs at narrow widths. Navigation is included in window persistence.
 - `WindowControls = "TrafficLights"` opts into the older colored dots; compact monochrome controls are the default.
 - Labels and warnings without an explicit `Height` use wrapped text measurement. `SetTooltip` refreshes the current tooltip immediately.
@@ -216,7 +216,7 @@ Images/audio accept permitted Roblox IDs and workspace-local files. Direct HTTP/
 
 Confirmation centers on its owner GUI with owner-sized dimming and rounded red/green hoverable buttons. `Warn(options)` requires explicit acceptance before its callback. Notifications use separated rounded bubbles and semantic warning/caution icons. `BackgroundTransparency` controls the window backing; initial collision avoidance uses cooperating rectangles or explicit `AvoidGui`, not arbitrary script hooks.
 
-Read [component APIs and limits](docs/COMPONENTS.md), [portable CI and evidence levels](docs/TESTING.md), and [current acceptance status](docs/STATUS.md).
+Read the [detailed API reference](docs/API.md), [theming and tokens](docs/THEMING.md), [component APIs and limits](docs/COMPONENTS.md), [Potassium adapter compatibility](docs/POTASSIUM.md), [portable CI and evidence levels](docs/TESTING.md), and [current acceptance status](docs/STATUS.md).
 
 ## Reproducible local gate
 

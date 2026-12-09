@@ -1,6 +1,8 @@
 return function(Poncho, context)
-    local function withUi(callback)
-        local ui = Poncho.new({Name = "PonchoCoreEdges", ConfigNamespace = "core_edges", Intro = false, AutoLoad = false, AutoSave = false, DisableAnimations = true, SessionKey = false})
+    local function withUi(callback, options)
+        local settings = {Name = "PonchoCoreEdges", ConfigNamespace = "core_edges", Intro = false, AutoLoad = false, AutoSave = false, DisableAnimations = true, SessionKey = false}
+        for name, value in pairs(options or {}) do settings[name] = value end
+        local ui = Poncho.new(settings)
         if context.prepare then context.prepare(ui) end
         local ok, detail = xpcall(function() callback(ui) end, debug.traceback)
         ui:Unload()
@@ -35,6 +37,39 @@ return function(Poncho, context)
             assert(ui:ApplyConfig({enabled = true}))
             task.wait()
             assert(calls == 1, "profile application never notified the public state consumer")
+        end)
+    end)
+
+    context.test("profile notifications report live reentrant flag values", function()
+        withUi(function(ui)
+            local section = ui:CreateWindow({Id = "reentrant_flags"}):Tab({Name = "Main"}):Section({Name = "Values"})
+            section:Toggle({Name = "First", Flag = "reentrant.first", Default = false, Callback = function(value)
+                if value then assert(ui:SetFlag("reentrant.second", false)) end
+            end})
+            section:Toggle({Name = "Second", Flag = "reentrant.second", Default = false})
+            local observed = {}
+            ui:OnFlagChanged("reentrant.second", function(value) observed[#observed + 1] = value end)
+            assert(ui:ApplyConfig({["reentrant.first"] = true, ["reentrant.second"] = true}))
+            assert(observed[#observed] == false and observed[#observed] == ui:GetFlag("reentrant.second"), "final profile notification used a stale live value")
+        end)
+    end)
+
+    context.test("reentrant profile callbacks persist extra flags and refresh dependents", function()
+        withUi(function(ui)
+            local section = ui:CreateWindow({Id = "reentrant_persistence"}):Tab({Name = "Main"}):Section({Name = "Values"})
+            section:Toggle({Name = "Source", Flag = "reentrant.source", Default = false, Callback = function(value)
+                if value then assert(ui:SetFlag("reentrant.derived", false)) end
+            end})
+            section:Toggle({Name = "Derived", Flag = "reentrant.derived", Default = true})
+            local dependent = section:Input({Name = "Dependent", Default = "visible"})
+            dependent:DependsOn("reentrant.derived", true)
+            ui.AutoSave = true
+            assert(ui:ApplyConfig({["reentrant.source"] = true}))
+            assert(not dependent.Root.Visible, "reentrant flag updates did not refresh dependent controls")
+            assert(ui.PendingSave ~= nil, "reentrant flag updates did not request persistence")
+            ui.Runtime:Step(0.5)
+            local values, saved = ui.Config:Load("default")
+            assert(saved and values["reentrant.derived"] == false, "reentrant flag updates were not persisted")
         end)
     end)
 
@@ -108,6 +143,199 @@ return function(Poncho, context)
             assert(ui.PendingSave ~= nil, "theme changes did not request autosave")
             ui.Runtime:Step(0.5)
             assert(ui.Config:GetMetadata().Preset == "Slate")
+        end)
+    end)
+
+    context.test("visibility binding metadata round trips non-display enum names", function()
+        withUi(function(ui)
+            assert(ui:SetToggleKey(Enum.KeyCode.PageUp))
+            local metadata = ui:_Metadata()
+            assert(ui:SetToggleKey(Enum.KeyCode.F8))
+            ui:_ApplyMetadata(metadata)
+            assert(ui.ToggleKey == Enum.KeyCode.PageUp, "visibility binding metadata stored an unparseable display label")
+        end)
+    end)
+
+    context.test("settings menu key follows a hot configuration load", function()
+        withUi(function(ui)
+            local window = ui:CreateWindow({Id = "menu_key_load"})
+            local controls = ui:CreateSettings(window:Tab({Name = "Settings"}))
+            assert(ui.Config:SetMetadata({ToggleKey = "F8"}))
+            assert(ui.Config:Save({}, "menu_key_load"))
+            assert(ui:SetToggleKey(Enum.KeyCode.PageUp))
+            assert(ui:LoadConfig("menu_key_load"))
+            assert(controls.MenuKey:GetBinding() == Enum.KeyCode.F8, "settings menu key did not follow the loaded configuration")
+        end)
+    end)
+
+    context.test("reduced motion respects Roblox preferences without replacing user style choices", function()
+        local service = game:GetService("GuiService")
+        local previousEnabled = service.ReducedMotionEnabled
+        local previousSignal = service.GetPropertyChangedSignal
+        local signal = {Listeners = {}}
+        function signal:Connect(callback)
+            local connection = {Connected = true, Callback = callback}
+            function connection:Disconnect() self.Connected = false end
+            self.Listeners[#self.Listeners + 1] = connection
+            return connection
+        end
+        function signal:Fire()
+            for _, connection in ipairs(self.Listeners) do if connection.Connected then connection.Callback() end end
+        end
+        service.ReducedMotionEnabled = true
+        service.GetPropertyChangedSignal = function(_, property)
+            assert(property == "ReducedMotionEnabled")
+            return signal
+        end
+        local ok, detail = xpcall(function()
+            withUi(function(ui)
+                assert(ui.Flags.DisableAnimations and ui.ManualDisableAnimations == false, "default reduced motion did not follow Roblox preference")
+                local controls = ui:CreateSettings(ui:CreateWindow({Id = "reduced_motion"}):Tab({Name = "Settings"}))
+                assert(controls.RespectReducedMotion and controls.ReducedMotion:Get() == false, "settings did not separate the system preference from the user override")
+                controls.RespectReducedMotion:Set(false)
+                assert(ui.Flags.DisableAnimations == false, "opting out did not restore the user motion preference")
+                controls.ReducedMotion:Set(true)
+                assert(ui.Flags.DisableAnimations == true)
+                controls.ReducedMotion:Set(false)
+                assert(ui.Flags.DisableAnimations == false)
+                service.ReducedMotionEnabled = false
+                signal:Fire()
+                assert(ui.Flags.DisableAnimations == false, "system changes overrode an explicit opt-out")
+                controls.RespectReducedMotion:Set(true)
+                service.ReducedMotionEnabled = true
+                signal:Fire()
+                assert(ui.Flags.DisableAnimations == true, "system reduced motion changes were not observed")
+                local style = ui:_Metadata().Style
+                assert(style.DisableAnimations == false and style.RespectReducedMotion == true, "effective system state replaced persisted user style choices")
+            end, {DisableAnimations = false})
+        end, debug.traceback)
+        service.ReducedMotionEnabled = previousEnabled
+        service.GetPropertyChangedSignal = previousSignal
+        assert(ok, detail)
+    end)
+
+    context.test("instant theme imports cancel active property tweens", function()
+        local Theme = context.modules.Theme
+        local root = Instance.new("Folder")
+        local target = Instance.new("Frame")
+        target.Parent = root
+        local pending = {}
+        local animation = {}
+        function animation:Tween(instance, _, goals)
+            local property, value = next(goals)
+            local record = {Instance = instance, Property = property, Value = value, Cancelled = false}
+            pending[#pending + 1] = record
+            return record
+        end
+        function animation:Cancel(instance, property)
+            for _, record in ipairs(pending) do
+                if record.Instance == instance and record.Property == property then record.Cancelled = true end
+            end
+        end
+        local theme = Theme.new(animation)
+        theme:Bind(target, "Accent", "BackgroundColor3")
+        local previous = Color3.fromRGB(40, 80, 120)
+        local imported = Color3.fromRGB(180, 70, 40)
+        assert(theme:Set("Accent", previous, false))
+        assert(theme:Import({Accent = imported}, true))
+        for _, record in ipairs(pending) do
+            if not record.Cancelled then record.Instance[record.Property] = record.Value end
+        end
+        assert(target.BackgroundColor3 == imported, "a completed pre-import tween overwrote the instant theme value")
+        theme:Destroy()
+        root:Destroy()
+    end)
+
+    context.test("instant theme role updates cancel active property tweens", function()
+        local Theme = context.modules.Theme
+        local root = Instance.new("Folder")
+        local target = Instance.new("Frame")
+        target.Parent = root
+        local pending = {}
+        local animation = {}
+        function animation:Tween(instance, _, goals)
+            local property, value = next(goals)
+            local record = {Instance = instance, Property = property, Value = value, Cancelled = false}
+            pending[#pending + 1] = record
+            return record
+        end
+        function animation:Cancel(instance, property)
+            for _, record in ipairs(pending) do
+                if record.Instance == instance and record.Property == property then record.Cancelled = true end
+            end
+        end
+        local theme = Theme.new(animation)
+        theme:Bind(target, "Accent", "BackgroundColor3")
+        local previous = Color3.fromRGB(30, 70, 110)
+        local selected = Color3.fromRGB(170, 60, 30)
+        assert(theme:Set("Accent", previous, false))
+        assert(theme:Set("Accent", selected, true))
+        for _, record in ipairs(pending) do
+            if not record.Cancelled then record.Instance[record.Property] = record.Value end
+        end
+        assert(target.BackgroundColor3 == selected, "a completed pre-update tween overwrote the instant role value")
+        theme:Destroy()
+        root:Destroy()
+    end)
+
+    context.test("intro progress applies motion speed exactly once", function()
+        withUi(function(ui)
+            local durations = {}
+            ui.Flags.DisableAnimations = false
+            ui.Flags.AnimationSpeed = 2
+            ui.Animation._services.TweenService = {
+                Create = function(_, _, info)
+                    durations[#durations + 1] = info[1]
+                    return {Play = function() end, Cancel = function() end}
+                end,
+            }
+            assert(ui:PlayIntro(2))
+            assert(math.abs(durations[2] - 1) < 0.001 and math.abs(durations[3] - 1) < 0.001, "intro tween duration applied motion speed more than once")
+            local due
+            for _, job in pairs(ui.Runtime.Jobs) do if job.Due then due = job.Due end end
+            assert(due and math.abs(due - 1) < 0.001, "intro cleanup did not share the tween timeline")
+        end)
+    end)
+
+    context.test("settings refuses active profile deletion without discarding queued work", function()
+        withUi(function(ui)
+            local window = ui:CreateWindow({Id = "delete_active"})
+            local toggle = window:Tab({Name = "Main"}):Section({Name = "Values"}):Toggle({Name = "Enabled", Flag = "delete_active.enabled", Default = false})
+            assert(ui:SaveConfig("delete_active"))
+            ui.AutoSave = true
+            assert(toggle:Set(true))
+            assert(ui.PendingSave ~= nil)
+            local controls = ui:CreateSettings(window:Tab({Name = "Settings"}))
+            controls.Profiles:Set("delete_active", true)
+            assert(controls.Delete:Activate())
+            task.wait()
+            assert(ui.Popup.Active and ui.Popup.Active:Accept())
+            assert(ui.Config:IsFile(ui.Config:Path("delete_active")), "settings deleted the active profile")
+            assert(ui.Config.Profile == "delete_active" and ui.PendingSave ~= nil, "active profile deletion changed or discarded queued work")
+        end)
+    end)
+
+    context.test("settings deletion preserves another profile's queued autosave", function()
+        withUi(function(ui)
+            local window = ui:CreateWindow({Id = "delete_other"})
+            local toggle = window:Tab({Name = "Main"}):Section({Name = "Values"}):Toggle({Name = "Enabled", Flag = "delete_other.enabled", Default = false})
+            assert(ui:SaveConfig("delete_active"))
+            assert(ui.Config:Save({["delete_other.enabled"] = false}, "delete_target"))
+            local _, loaded = ui.Config:Load("delete_active")
+            assert(loaded)
+            ui.AutoSave = true
+            assert(toggle:Set(true))
+            assert(ui.PendingSave ~= nil)
+            local controls = ui:CreateSettings(window:Tab({Name = "Settings"}))
+            controls.Profiles:Set("delete_target", true)
+            assert(controls.Delete:Activate())
+            task.wait()
+            assert(ui.Popup.Active and ui.Popup.Active:Accept())
+            assert(not ui.Config:IsFile(ui.Config:Path("delete_target")), "settings did not delete the inactive profile")
+            assert(ui.Config.Profile == "delete_active" and ui.PendingSave ~= nil, "inactive deletion discarded the active profile's queued save")
+            ui.Runtime:Step(0.5)
+            local values, saved = ui.Config:Load("delete_active")
+            assert(saved and values["delete_other.enabled"] == true, "active autosave did not survive inactive profile deletion")
         end)
     end)
 

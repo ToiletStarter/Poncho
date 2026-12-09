@@ -36,7 +36,7 @@ local function decode(value)
 end
 
 local function result(adapter, ok, value)
-    cache[adapter] = {ok, value}
+    if ok then cache[adapter] = {ok, value} end
     return ok, value
 end
 

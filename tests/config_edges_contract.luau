@@ -89,4 +89,32 @@ return function(Poncho, context)
         local values, loaded = config:Load("source")
         assert(loaded and values.Value == "original")
     end)
+
+    context.test("config edges refuse duplicate destination overwrites", function()
+        local files = {}
+        local writes = 0
+        local config = makeConfig({
+            makefolder = function() end,
+            readfile = function(path)
+                local value = files[path]
+                assert(value ~= nil, "fixture file not found")
+                return value
+            end,
+            writefile = function(path, value)
+                writes += 1
+                files[path] = value
+            end,
+            isfile = function(path)
+                return files[path] ~= nil
+            end,
+        })
+        assert(config:Save({Value = "source"}, "source"))
+        assert(config:Save({Value = "destination"}, "destination"))
+        writes = 0
+        local duplicated, detail = config:Duplicate("source", "destination")
+        assert(duplicated == false and detail == "destination profile already exists")
+        assert(writes == 0, "duplicate overwrote an existing destination")
+        local values, loaded = config:Load("destination")
+        assert(loaded and values.Value == "destination")
+    end)
 end

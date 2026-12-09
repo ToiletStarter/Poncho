@@ -71,6 +71,11 @@ function Ownership:Give(item, key)
         self.Replacing[key] = nil
         if self.Destroyed then self:_release(item); return item end
     end
+    local reentrant = self.ByItem[item]
+    if reentrant then
+        if key == nil or reentrant.Key == key then return item end
+        self:Remove(item)
+    end
     local record = {Item = item, Key = key}
     self.Items[#self.Items + 1] = record
     self.ByItem[item] = record

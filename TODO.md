@@ -17,16 +17,18 @@
 - [x] Separated semantic notification bubbles and owner-centered red/green warnings/confirmation.
 - [x] Expanded numbered model and offline i-only/cursor/reload/cleanup fixture.
 - [x] Deterministic builders, pinned portable CI, source-stability checks and stronger suite coverage.
-- [x] Repository initialized with truthful development documentation.
+- [x] Full source/tests/examples/docs published to the feature branch and PR #1; push and CI are tracked separately from merge/release.
+- [x] Detailed API, theming/token and Potassium capability-boundary documentation grounded in the implemented interfaces and official docs.
 
 ## Final release gates
 
-- [ ] Freeze exact source, refresh every manifest/document and pass the full current-source/compiler gate.
-- [ ] Upload full reviewed source/tests/examples/builds, open PR, verify remote CI and review state.
-- [ ] Only after complete offline integration: execute final matching build, preserving useful user values/geometry.
-- [ ] Current-generation native contract and actual file/read-back acceptance.
-- [ ] Physical RightShift and pointer/hold/resize/focus-loss acceptance.
-- [ ] Real rendered visual critique and base-layout geometry across all pages/scales.
-- [ ] Resolve final native/pixel findings, leave the final model visible, and report exact remaining limits.
+- [x] Reconcile the 66 findings from the initial CodeRabbit review against current HEAD; 63 were fixed and three were verified already-safe/stale. Fresh review remains pending.
+- [x] Freeze exact source, regenerate bundle/contracts/manifest and pass the pinned local compiler/offline gate. Source hash: `6628da5968ba522966b22d605783b0c8ecdfdae12802551c13791abba3847b3e`.
+- [ ] Push remediation and docs; verify exact remote SHA, required CI and an updated review state. Keep the PR open; do not merge/tag without approval.
+- [ ] After the offline gate is frozen, stage/hash the matching bundle/model and execute native contracts plus real file/read-back smoke. Current attached client has no readable DataModel, so this is blocked.
+- [ ] Verify real RightShift hide/show, text focus, minimized restore, pointer routing, drag, hold/release and cursor restoration.
+- [ ] Inspect fresh current-generation screenshots and base-layout geometry across pages/scales. Host capture is blocked by Windows Session 0; do not infer pixels from the c7369a3 preview.
+- [ ] Choose a distribution/license policy before tagging or accepting third-party commercial redistribution; no LICENSE is currently present.
+- [x] Update `dist/manifest.json`, `VERIFICATION.md`, `docs/STATUS.md` and this ledger with the exact local gate identity and remaining limits.
 
-Do not execute another interim UI merely to satisfy a partial milestone. Do not mark physical or visual gates complete from compile passes, private dispatcher calls or old run files. Public media import does not mean YouTube scraping, and overlap avoidance does not mean hooking unrelated scripts.
+The user requested a UI preview; a tagged c7369a3 showcase was executed and reported 92 samples, 144 widgets and 21 palette tokens with zero reported overlaps/errors. That snapshot predates the final integrated source. The current client stopped returning DataModel output before final-source acceptance. Do not mark physical or visual gates complete from compile passes, Lune fixtures, private dispatcher calls or old run files. Unsupported direct YouTube/HTTP media remains explicitly rejected; collision checks cover cooperating/explicit GUI only, not arbitrary script hooks.

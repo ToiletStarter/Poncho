@@ -52,7 +52,7 @@ return function(Poncho, context)
     context.test("loader uses a real progress track without a rain loop", function()
         withUi(function(ui)
             ui.Flags.DisableAnimations = false
-            ui.RainEnabled = false
+            ui.RainEnabled = true
             ui:PlayIntro({Manual = true, Text = "Preparing preview"})
             assert(ui.IntroCard:FindFirstChild("ProgressTrack"), "loader is still a thin decorative line")
             assert(not ui.RainConnection and not ui.IntroCard:FindFirstChild("Rain", true), "loader still emits rain")

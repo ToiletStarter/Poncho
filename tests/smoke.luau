@@ -1,7 +1,17 @@
-local Poncho = loadstring(readfile("Poncho.luau"))()
+local bundlePath = getgenv().__PONCHO_SMOKE_BUNDLE_PATH or "Poncho.luau"
+local Poncho = loadstring(readfile(bundlePath))()
+local runSource = getgenv().__PONCHO_TEST_RUN
+if type(runSource) ~= "string" or runSource == "" then runSource = string.format("%.0f", os.clock() * 1000000) end
+local runKey = ("r" .. runSource:gsub("[^%w_%-]", "-")):sub(1, 32)
+local smokeName = "Poncho Smoke " .. runKey
+local reloadName = "Poncho Reload " .. runKey
+local configFolder = "PonchoSmoke_" .. runKey
+local previous = getgenv().__PONCHO_SMOKE
+if previous then previous:Unload() end
+getgenv().__PONCHO_SMOKE = nil
 local function clearRoots()
     local parent = gethui and gethui() or game:GetService("CoreGui")
-    for _, name in ipairs({"Poncho Smoke", "Poncho Reload", "Poncho Visual"}) do
+    for _, name in ipairs({smokeName, reloadName}) do
         for _, child in ipairs(parent:GetChildren()) do
             if child.Name == name then
                 child:Destroy()
@@ -21,17 +31,24 @@ local function rootCount(name)
     end
     return count
 end
-local ui = Poncho.new({Name = "Poncho Smoke", ConfigFolder = "PonchoSmoke", ConfigNamespace = "live", AutoLoad = false, SessionKey = false, ToggleKey = Enum.KeyCode.RightControl})
+local function waitUntil(predicate, timeout)
+    local deadline = os.clock() + timeout
+    while os.clock() < deadline do
+        if predicate() then return true end
+        task.wait()
+    end
+    return predicate()
+end
+local ui = Poncho.new({Name = smokeName, ConfigFolder = configFolder, ConfigNamespace = "live", AutoLoad = false, SessionKey = false, ToggleKey = Enum.KeyCode.RightControl})
+getgenv().__PONCHO_SMOKE = ui
 assert(ui.RainConnection == nil, "loader must not create rain")
 assert(ui.Intro ~= nil, "intro animation")
-local window = ui:CreateWindow({Title = "Poncho Smoke", Size = UDim2.fromOffset(440, 660), ToggleKey = Enum.KeyCode.Insert})
+local window = ui:CreateWindow({Title = smokeName, Size = UDim2.fromOffset(440, 660), ToggleKey = Enum.KeyCode.Insert})
 assert(window.Surface:FindFirstChild("ResizeHandle") ~= nil, "resize handle")
 window:SetVisible(false)
-task.wait(0.2)
-assert(window.Root.Visible == false, "close animation")
+assert(waitUntil(function() return not window.Root.Visible end, 2), "close animation")
 window:SetVisible(true)
-task.wait(0.24)
-assert(window.Root.Visible == true, "open animation")
+assert(waitUntil(function() return window.Root.Visible end, 2), "open animation")
 local tab = window:Tab({Name = "Controls"})
 local main = tab:Section({Name = "Core Controls", Columns = 2})
 local toggle = main:Toggle({Name = "Enabled", Flag = "core.enabled", Default = false, Keybind = Enum.KeyCode.Q, Tooltip = "Toggle test state"})
@@ -118,8 +135,8 @@ slider:Set(75, true)
 ui:SaveConfig("smoke")
 local loaded = ui:LoadConfig("smoke")
 local snapshot = ui:Snapshot()
-assert(rootCount("Poncho Smoke") == 1, "root count")
-assert(snapshot.Name == "Poncho Smoke", "snapshot name")
+assert(rootCount(smokeName) == 1, "root count")
+assert(snapshot.Name == smokeName, "snapshot name")
 assert(snapshot.Windows == 2, "window count")
 assert(snapshot.Widgets >= 12, "widget count")
 assert(saved == true, "config save")
@@ -130,18 +147,28 @@ assert(ui.RainConnection == nil and ui.RainLayer == nil, "rain loader only")
 orbit:Stop()
 part:Destroy()
 ui:Unload()
+if getgenv().__PONCHO_SMOKE == ui then getgenv().__PONCHO_SMOKE = nil end
 assert(ui.Runtime:Snapshot().Jobs == 0 and not ui.Runtime:Snapshot().Connected, "unload shared clock")
 task.wait()
-assert(rootCount("Poncho Smoke") == 0, "unload root count")
-local ui2 = Poncho.new({Name = "Poncho Reload", ConfigFolder = "PonchoSmoke", ConfigNamespace = "live", AutoLoad = true, SessionKey = false})
-local reloadWindow = ui2:CreateWindow({Title = "Poncho Reload", Size = UDim2.fromOffset(320, 220)})
+assert(rootCount(smokeName) == 0, "unload root count")
+local ui2 = Poncho.new({Name = reloadName, ConfigFolder = configFolder, ConfigNamespace = "live", AutoLoad = true, SessionKey = false})
+getgenv().__PONCHO_SMOKE = ui2
+local reloadWindow = ui2:CreateWindow({Title = reloadName, Size = UDim2.fromOffset(320, 220)})
 local reloadTab = reloadWindow:Tab({Name = "Reload"})
 local reloadSection = reloadTab:Section({Name = "Config"})
 local restored = reloadSection:Slider({Name = "Strength", Flag = "core.strength", Min = 0, Max = 100, Default = 0})
 assert(restored:Get() == 75, "autoload restore")
+local config = ui2.Config
+local profilePath = config:Path("smoke")
+local autoloadPath = config.AutoloadFile
 ui2:Unload()
+if getgenv().__PONCHO_SMOKE == ui2 then getgenv().__PONCHO_SMOKE = nil end
 task.wait()
-assert(rootCount("Poncho Reload") == 0, "reload unload root count")
-writefile("PonchoSmokeResult.txt", "PONCHO_SMOKE_UNLOAD_PASS")
-writefile("PonchoSmoke-" .. tostring(getgenv().__PONCHO_TEST_RUN or "local") .. ".json", game:GetService("HttpService"):JSONEncode({Run = getgenv().__PONCHO_TEST_RUN, SourceHash = getgenv().__PONCHO_TEST_SOURCE_HASH, Passed = true, Saved = saved, Loaded = loaded, Unloaded = rootCount("Poncho Smoke") == 0 and rootCount("Poncho Reload") == 0}))
+assert(rootCount(reloadName) == 0, "reload unload root count")
+if type(delfile) == "function" then
+    if profilePath then pcall(delfile, profilePath) end
+    if autoloadPath then pcall(delfile, autoloadPath) end
+end
+writefile("PonchoSmokeResult-" .. runKey .. ".txt", "PONCHO_SMOKE_UNLOAD_PASS")
+writefile("PonchoSmoke-" .. runKey .. ".json", game:GetService("HttpService"):JSONEncode({Run = getgenv().__PONCHO_TEST_RUN or runKey, SourceHash = getgenv().__PONCHO_TEST_SOURCE_HASH, Passed = true, Saved = saved, Loaded = loaded, Unloaded = rootCount(smokeName) == 0 and rootCount(reloadName) == 0}))
 print("PONCHO_SMOKE_UNLOAD_PASS")

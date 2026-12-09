@@ -55,8 +55,12 @@ function ContextMenu:EditValue(widget)
 end
 
 function ContextMenu:Open(widget, point)
-    if widget.Destroyed or widget.Enabled == false then return nil end
     local library = self.Library
+    if widget.Destroyed or widget.Enabled == false then return nil end
+    if type(library.CanInteract) == "function" then
+        if library:CanInteract(widget.Root) == false then return nil end
+        if point and Util.Contains(widget.Root, point) and library:CanInteract(widget.Root, point) == false then return nil end
+    end
     local entries = {}
     local function action(label, callback, selected)
         entries[#entries + 1] = {Label = label, Callback = callback, Selected = selected}
@@ -94,20 +98,23 @@ function ContextMenu:Open(widget, point)
     table.sort(names)
     for _, name in ipairs(names) do
         local registered = self.Actions[name]
-        local applicable = true
-        if registered.AppliesTo then
-            local ok, result = pcall(registered.AppliesTo, widget)
-            applicable = ok and result == true
-            if not ok then library:_Error(result) end
-        end
-        if applicable then
-            action(name, function()
-                if self.Actions[name] == registered then registered.Callback(widget) end
-            end)
+        if registered then
+            local applicable = true
+            if registered.AppliesTo then
+                local ok, result = pcall(registered.AppliesTo, widget)
+                applicable = ok and result == true
+                if not ok then library:_Error(result) end
+            end
+            if applicable and self.Actions[name] == registered then
+                action(name, function()
+                    if self.Actions[name] == registered then registered.Callback(widget) end
+                end)
+            end
         end
     end
     if #entries == 0 then return nil end
-    self.Record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
+    local record
+    record = library.Popup:Open(widget, widget.Root, Vector2.new(240, math.min(450, #entries * 29 + 50)), function(content, scope, record)
         local title = library.Layout:Text(content, widget.Name or "Control", {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold, Size = 13})
         title.Size = UDim2.new(1, 0, 0, 24)
         local list = Util.Create("ScrollingFrame", {Name = "Actions", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 1, -30), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2}, content)
@@ -122,9 +129,15 @@ function ContextMenu:Open(widget, point)
                 if not ok then library:_Error(detail) end
             end))
         end
-    end, {Name = "ContextMenu", Position = Vector2.new(point.X, point.Y) - library.PopupLayer.AbsolutePosition, OnClose = function() self.Root = nil end})
-    self.Root = self.Record and self.Record.Root
-    return self.Record
+    end, {Name = "ContextMenu", Position = Vector2.new(point.X, point.Y) - library.PopupLayer.AbsolutePosition, OnClose = function()
+        if self.Record == record then
+            self.Record = nil
+            self.Root = nil
+        end
+    end})
+    self.Record = record
+    self.Root = record and record.Root
+    return record
 end
 
 function ContextMenu:Attach(instance, widget)

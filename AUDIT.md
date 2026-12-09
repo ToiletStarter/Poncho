@@ -1,10 +1,12 @@
-# Poncho 2.1 audit
+# Poncho 2.1 audit — historical checkpoint
+
+This audit contains dated findings from an earlier source snapshot. It is not a certification of the current branch. Revalidate current code and use `dist/manifest.json` plus `VERIFICATION.md` for current hashes and evidence. The current CodeRabbit review identified additional findings at the initial PR commit; they are being checked independently against the current tree.
 
 ## Verdict
 
-The original candidate had genuine interaction and release-integrity defects, not merely missing polish. Its strict pointer harness failed all six cases, and its sibling handoff was an older artifact. The current candidate repairs those defects, adds a coherent Potassium boundary and developer API, and introduces the requested graphite dark-dashboard direction.
+The original candidate had genuine interaction and release-integrity defects, not merely missing polish. Its strict pointer harness failed all six cases, and its sibling handoff was an older artifact. The fixes summarized below were verified at the time of that audit. Subsequent source and review changes require their own current-generation verification.
 
-This is a release candidate, not a declared visual 10/10. The current source passes the final local gate and current-generation native contracts. The user resumed execution and requested the complete component model, which is loaded for critique. Host pixel capture remains blocked; keep the model open rather than replacing it with unrelated test UIs.
+This branch is an unpublished development candidate, not a release or visual-quality score. Final integrated native-file smoke, physical RightShift behavior and current-pixel review are pending. Offline fixture results do not certify those behaviors.
 
 ## Audit universe and provenance
 
@@ -12,9 +14,9 @@ This is a release candidate, not a declared visual 10/10. The current source pas
 - Distribution: one deterministic executable `dist/Poncho.luau`.
 - Generated native contracts: `dist/PonchoContracts.luau`.
 - Original sibling handoff: `../Poncho.luau`, observed as an older 102,910-byte bundle before synchronization.
-- Eighteen current source modules were inspected across parent and bounded independent reviews. Tests, tooling, README, historical verification and integration reports were included.
-- No Git repository or authorized remote exists here. No commit, push, PR, CI deployment or published-artifact claim is made.
-- Historical review findings were rechecked against changing source. A stale-bundle observation made during implementation is not evidence that the final rebuilt bundle is stale.
+- The current tree has 20 source modules. The review summarized in this file predates later changes; the current manifest lists exact artifacts and a source identity.
+- Repository `ToiletStarter/Poncho`, feature branch `feat/qol-polish`, PR #1. Source has been pushed; no merge or release tag is claimed.
+- CodeRabbit's initial review targeted commit `98c5cb2`; later commits may have already fixed some findings. Verify each against current HEAD before editing or claiming closure.
 
 ## Architecture breakdown
 
@@ -145,10 +147,10 @@ Repair: menu/theme changes request debounced persistence, constructor initializa
 
 ## Verification and remaining release gates
 
-Current local gate: `reports/check-55eabb2ea61f.json`, source hash `c1d276cac97b965dfd27b010845d2ad6c0b3afc9ddefc59a0730dfabc476b2af`, 67 checks passed including 51 Luau compile targets. Per-runner behavioral results are retained without adding overlapping suites into a fake unique total.
+Current local and remote CI evidence is recorded in `dist/manifest.json`; verify its source hash against the current source tree before relying on those results. The manifest does not yet certify native executor input, pixel acceptance or the currently reviewed PR head unless its commit field matches the current branch.
 
-Earlier live checkpoint: `audit-74489451fbbc`, 49 behavioral cases plus seven suite-runner checks, all green. Separate native smoke `native-audit-checkpoint-01` passed real-file save/load/autoload, duplicate/list/delete and unload. Both predate later changes and are not final-generation evidence.
+Earlier live checkpoint: `audit-74489451fbbc`, 49 behavioral cases plus seven suite-runner checks, all green. Separate native smoke `native-audit-checkpoint-01` passed real-file save/load/autoload, duplicate/list/delete and unload. Both predate later changes and are historical only.
 
-Spec passed, the final quality finding was repaired and independently approved, and the sibling handoff was synchronized with its backup preserved. Current Potassium run `model-preflight-fce86f59d0` passed 95 checks (83 behavioral plus 12 runners) on the exact current hash. The model presents 64 numbered samples, 109 widgets and 21 palette tokens; all five pages passed zero-overlap/containment checks. Remaining gates are current-generation native-file smoke and physical/pixel acceptance. Host capture is still unavailable, so no visual 10/10 is asserted.
+The initial Potassium component model in this historical report had 64 numbered samples and 109 widgets. The current offline Model fixture has different counts recorded in `dist/manifest.json`; these fixture counts do not prove rendered geometry or pixel quality. Final native-file smoke, physical RightShift and current screenshot acceptance remain open.
 
-Useful later additions, not falsely advertised as implemented: public Confirm/Prompt dialogs, inline field validation presentation, virtualized large lists, optional data-display primitives, and broader device/focus acceptance. They should reuse the current ownership/input/popup boundaries rather than spawn parallel widget systems.
+Useful later additions, not falsely advertised as implemented: public Prompt dialogs, virtualized large lists, optional data-display primitives, and broader device/focus acceptance. `Confirm` and `Warn` are implemented. Any later work should reuse current ownership/input/popup boundaries rather than spawn parallel widget systems.

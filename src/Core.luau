@@ -23,6 +23,15 @@ local function serializedValue(widget)
     return widget:Get()
 end
 
+local function bindingMetadata(input, binding)
+    local parsed = input:Parse(binding)
+    if parsed == nil then return "None" end
+    if type(parsed) ~= "table" then return parsed.Name end
+    local modifiers = {}
+    for index, modifier in ipairs(parsed.Modifiers or {}) do modifiers[index] = modifier.Name end
+    return {Key = parsed.Key.Name, Modifiers = modifiers}
+end
+
 local function invoke(library, callback)
     if type(callback) ~= "function" then return end
     local ok, detail = xpcall(callback, debug.traceback)
@@ -45,7 +54,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = options.DisableAnimations == true, AnimationSpeed = 1}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -54,6 +63,18 @@ function Poncho.new(options)
     self.SessionKey = sessionKey
     local ok, detail = xpcall(function()
         self.Runtime = self.Owner:Give(Runtime.new(nil, function(message) self:_Error(message) end))
+        local guiService
+        pcall(function() guiService = game:GetService("GuiService") end)
+        self.GuiService = guiService
+        self:_RefreshReducedMotion()
+        if guiService then
+            local connected, connection = pcall(function()
+                return guiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
+                    self:_RefreshReducedMotion()
+                end)
+            end)
+            if connected and connection then self.Owner:Give(connection) end
+        end
         self.Animation = self.Owner:Give(Animation.new(self.Flags, self.Runtime))
         self.Theme = self.Owner:Give(Theme.new(self.Animation))
         self.Theme:SetPreset("Poncho", true)
@@ -67,7 +88,7 @@ function Poncho.new(options)
         self.Changed = self.Owner:Give(Signal.new())
         self.StateChanged = self.Owner:Give(Signal.new())
         self.StyleChanged = self.Owner:Give(Signal.new())
-        self.Signals = {VisibilityChanged = self.Owner:Give(Signal.new())}
+        self.Signals = {VisibilityChanged = self.Owner:Give(Signal.new()), ToggleKeyChanged = self.Owner:Give(Signal.new())}
 
         self.Config = Config.new({Folder = options.ConfigFolder or "Poncho", Namespace = options.ConfigNamespace, Profile = options.Profile or "default", Adapter = native})
         assert(self.Config.Valid, self.Config.LastError)
@@ -142,6 +163,18 @@ function Poncho:_Error(detail)
     self.LastError = tostring(detail)
 end
 
+function Poncho:_RefreshReducedMotion()
+    local systemReducedMotion = false
+    if self.GuiService then
+        local read, value = pcall(function() return self.GuiService.ReducedMotionEnabled end)
+        systemReducedMotion = read and value == true
+    end
+    local effective = self.ManualDisableAnimations == true or (self.Flags.RespectReducedMotion == true and systemReducedMotion)
+    if self.Flags.DisableAnimations == effective then return false end
+    self.Flags.DisableAnimations = effective
+    return true
+end
+
 function Poncho:_DisposeTree(root)
     if not root then return end
     self.Animation:CancelTree(root)
@@ -175,6 +208,7 @@ function Poncho:SetToggleKey(binding)
     for _, window in ipairs(self.Windows) do
         if window.Footer then window.Footer.Text = self.Input:Label(parsed) .. "  toggle   •   Ctrl+P  search" end
     end
+    if self.Signals and self.Signals.ToggleKeyChanged then self.Signals.ToggleKeyChanged:Fire(Util.Copy(parsed)) end
     if self.Gui then self:_QueueSave() end
     return true
 end
@@ -259,6 +293,10 @@ end
 
 function Poncho:_SetFlag(flag, value, noConfig, silent)
     if not noConfig then self.Loaded[flag] = Util.Copy(value) end
+    if self.Applying and not silent then
+        self.DeferredFlags = self.DeferredFlags or {}
+        self.DeferredFlags[flag] = true
+    end
     if self.StateChanged and not self.Applying then self.StateChanged:Fire(flag, Util.Copy(value)) end
     if not silent then
         local current = value
@@ -314,6 +352,8 @@ end
 
 function Poncho:_QueueSave()
     if not self.AutoSave or self.Unloading or self.Applying or self.Initializing then return end
+    self.Dirty = true
+    self.DirtyRevision = (self.DirtyRevision or 0) + 1
     if self.PendingSave then self.PendingSave:Cancel() end
     self.PendingSave = self.Runtime:Delay(0.4, function()
         self.PendingSave = nil
@@ -517,7 +557,7 @@ function Poncho:PlayIntro(duration)
     self:StopRain()
     if self.Flags.DisableAnimations then return nil end
     local options = type(duration) == "table" and duration or {}
-    local seconds = Util.Clamp(Util.Finite(options.Duration or duration, 1.7), 0.5, 8) / self.Flags.AnimationSpeed
+    local seconds = Util.Clamp(Util.Finite(options.Duration or duration, 1.7), 0.5, 8)
     local scope = Ownership.new(self.Owner)
     self.IntroScope = scope
     local cover = Util.Create("Frame", {Name = "Intro", BackgroundColor3 = self.Theme:Get("Black"), BackgroundTransparency = 0.4, Active = true, Size = UDim2.fromScale(1, 1)}, self.IntroLayer)
@@ -550,7 +590,7 @@ function Poncho:PlayIntro(duration)
     if not options.Manual then
         self.Animation:Tween(self.IntroProgress, seconds, {Size = UDim2.fromScale(1, 1)}, Enum.EasingStyle.Linear)
         self.Animation:Tween(emission, seconds, {Size = UDim2.new(1, -48, 0, 10)}, Enum.EasingStyle.Linear)
-        self.Runtime:Delay(seconds, function() if self.Intro == cover then self:FinishIntro() end end, scope)
+        self.Runtime:Delay(seconds / self.Flags.AnimationSpeed, function() if self.Intro == cover then self:FinishIntro() end end, scope)
     else self:SetIntroProgress(Util.Clamp(Util.Finite(options.Progress, 0), 0, 1), nil, true) end
     return cover
 end
@@ -700,8 +740,10 @@ function Poncho:SetStyle(values)
         elseif name == "Scale" then self.Style.Scale = Util.Clamp(Util.Finite(value, 1), 0.65, 1.5)
         elseif name == "ControlBorders" and type(value) == "boolean" then self.Style.ControlBorders = value
         elseif name == "AnimationSpeed" then self.Flags.AnimationSpeed = Util.Clamp(Util.Finite(value, 1), 0.25, 3)
-        elseif name == "DisableAnimations" then self.Flags.DisableAnimations = value == true end
+        elseif name == "DisableAnimations" then self.ManualDisableAnimations = value == true
+        elseif name == "RespectReducedMotion" and type(value) == "boolean" then self.Flags.RespectReducedMotion = value end
     end
+    self:_RefreshReducedMotion()
     if self.Gui then
         self:_ClosePopups()
         self.Layout:Apply()
@@ -716,7 +758,8 @@ end
 function Poncho:_Metadata()
     local windows = {}
     for _, window in ipairs(self.Windows) do windows[window.PersistenceKey] = window:Serialize() end
-    return {Style = Util.Merge(self.Style, self.Flags), Theme = self.Theme:Serialize(), Preset = self.Theme.Preset, Windows = windows, ToggleKey = self.Input:Label(self.ToggleKey)}
+    local motion = {AnimationSpeed = self.Flags.AnimationSpeed, DisableAnimations = self.ManualDisableAnimations == true, RespectReducedMotion = self.Flags.RespectReducedMotion ~= false}
+    return {Style = Util.Merge(self.Style, motion), Theme = self.Theme:Serialize(), Preset = self.Theme.Preset, Windows = windows, ToggleKey = bindingMetadata(self.Input, self.ToggleKey)}
 end
 
 function Poncho:_ApplyMetadata(metadata)
@@ -732,6 +775,7 @@ end
 
 function Poncho:SaveConfig(profile)
     if self.PendingSave then self.PendingSave:Cancel(); self.PendingSave = nil end
+    local revision = self.DirtyRevision or 0
     local captured, values, metadata = xpcall(function()
         local snapshot = Util.Copy(self.Loaded)
         for _, widget in ipairs(self.Widgets) do
@@ -744,17 +788,25 @@ function Poncho:SaveConfig(profile)
     if not valid then self:_Error(validation); return false, validation end
     local ok, detail = self.Config:Save(values, profile)
     if ok then
-        self.Loaded = Util.Copy(values)
+        local current = (self.DirtyRevision or 0) == revision
+        if current then self.Loaded = Util.Copy(values) end
         if self.AutoloadEnabled then
             local startup = self.Config:GetAutoload()
             if not startup or not self.Config:IsFile(self.Config:Path(startup)) then
                 local marked, reason = self.Config:SetAutoload(self.Config.Profile)
                 if not marked then
+                    self.Dirty = true
+                    if not current then self:_QueueSave() end
                     detail = "profile saved, autoload update failed: " .. tostring(reason)
                     self:_Error(detail)
                     return false, detail
                 end
             end
+        end
+        if current then self.Dirty = false
+        else
+            self.Dirty = true
+            self:_QueueSave()
         end
     else self:_Error(detail) end
     return ok, detail
@@ -796,6 +848,7 @@ function Poncho:ApplyConfig(values)
             end
         end
         self.Applying = false
+        self.DeferredFlags = nil
         if #failures > 0 and self.StateChanged then
             for _, planned in ipairs(plan) do self.StateChanged:Fire(planned.Widget.Flag, Util.Copy(self.Loaded[planned.Widget.Flag])) end
         end
@@ -803,6 +856,7 @@ function Poncho:ApplyConfig(values)
         return false, reason
     end
     self.Applying = true
+    self.DeferredFlags = nil
     for index, item in ipairs(plan) do
         local called, applied, detail = pcall(item.Widget.Set, item.Widget, item.Value, true)
         if not called or applied == false then return rollback(tostring(called and detail or applied), index) end
@@ -823,14 +877,26 @@ function Poncho:ApplyConfig(values)
             if not notified then self:_Error(detail) end
         end
     end
+    for _, item in ipairs(plan) do
+        local captured, live = pcall(item.Widget.Get, item.Widget)
+        if captured then item.Live = Util.Copy(live) else self:_Error(live) end
+    end
+    local deferred = self.DeferredFlags
+    self.DeferredFlags = nil
     self.Applying = false
     if self.StateChanged then
+        local planned = {}
         for _, item in ipairs(plan) do
+            planned[item.Widget.Flag] = true
             local value = Util.Copy(self.Loaded[item.Widget.Flag])
             self.StateChanged:Fire(item.Widget.Flag, value)
             self.Changed:Fire(item.Widget.Flag, Util.Copy(value), item.Live)
         end
+        for flag in pairs(deferred or {}) do
+            if not planned[flag] then self.StateChanged:Fire(flag, Util.Copy(self.Loaded[flag])) end
+        end
     end
+    if deferred and next(deferred) then self:_QueueSave() end
     return true
 end
 
@@ -847,7 +913,7 @@ function Poncho:ClearAutoload()
 end
 
 function Poncho:LoadConfig(profile)
-    if self.PendingSave then
+    if self.PendingSave or self.Dirty then
         local saved, reason = self:SaveConfig()
         if not saved then return false, "pending save failed: " .. tostring(reason) end
     end
