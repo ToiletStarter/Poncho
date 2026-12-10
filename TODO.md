@@ -26,7 +26,7 @@
 - [x] Reconcile the 25 additional inline comments from the fresh review on `a698af3` (review state: changes requested); all were verified and fixed locally with focused regressions.
 - [x] Regenerate bundle/contracts and pass the pinned local gate: 18 Python tests, 14 offline fixture files, 135 integrated core cases, and 63 compiled Luau files. Module-source hash: `22b7f54f1e7a3f92f512b1894ad4afb0b1f8b3fa2dcb92bb847c81207adf7a1d`; source-tree hash: `bdc45f997874b935190413d561be7ecf7a2b069712aeba0ba5c24be0e447923e`.
 - [x] Stage exact bundle/model in `PonchoDemo-Polish`, hash-verify both copies, execute the UI-only model in Potassium and read back the current snapshot.
-- [ ] Push this verified polish generation to PR #1, then verify remote checks and request a fresh review on the exact head. Keep the PR open; do not merge/tag without approval.
+- [x] Push current polish source to PR #1 as `f099d5eeaeb4dbd8de6bf8ca5dd284f95a07b999`; both `verify` jobs passed at that exact head. A fresh `@coderabbitai review` request is posted and pending. Keep the PR open; do not merge/tag without approval.
 - [ ] Verify real RightShift hide/show, text focus, minimized restore, pointer routing, drag, hold/release and cursor restoration.
 - [ ] Inspect fresh current-generation pixels and physical input. `potagent shot` currently fails with `no window for process RobloxPlayerBeta`; do not claim visual acceptance from structure/fixtures.
 - [ ] Choose a distribution/license policy before tagging or accepting third-party commercial redistribution; no LICENSE is currently present.
