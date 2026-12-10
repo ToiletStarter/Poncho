@@ -1,5 +1,23 @@
 # Poncho
 
+## Quick start: one-line demo
+
+For the full numbered component catalogue, copy `dist/Poncho.luau` and `examples/Model.luau` into the Potassium workspace folder `PonchoDemo/` as `Poncho.luau` and `Model.luau`. Run this single line in Potassium:
+
+```lua
+local e=getgenv(); e.__PONCHO_MODEL_BUNDLE_PATH="PonchoDemo/Poncho.luau"; loadstring(readfile("PonchoDemo/Model.luau"))()
+```
+
+The demo opens on Catalogue and keeps the UI available for browsing. To build your own interface, import the library in one line and use the builder API:
+
+```lua
+local Poncho = loadstring(readfile("PonchoDemo/Poncho.luau"))()
+local ui = Poncho.new({Name = "My UI", RequirePotassium = true})
+local window = ui:CreateWindow({Title = "My UI"})
+local section = window:Tab({Name = "Main"}):Section({Name = "Controls"})
+section:Toggle({Name = "Enabled", Default = false})
+```
+
 Development snapshot: the post-review source passes the pinned compiler/offline gate, and the source commit `678b0becb4b0485d41f95e37bb29f3b5de542b4f` is pushed to PR #1 with both GitHub `verify` checks passing. The 25 findings from the fresh review on `a698af3` were fixed locally with regressions; a new CodeRabbit review was requested on `678b0be` and is still pending. Final-source UI execution and screenshots remain blocked: client `30852` returns no DataModel or console output even after `potagent load`, and `potagent shot` finds no RobloxPlayerBeta window. The earlier `c7369a3` preview is not this source generation. No LICENSE file is published. See [development status and acceptance gates](docs/STATUS.md).
 
 ## 2.1 release-candidate architecture
@@ -202,7 +220,7 @@ subscription:Disconnect()
 - `Capabilities()` reports executor/version and optional UI-related capabilities. Existence does not imply that a particular operation is permitted. Missing clipboard read uses a real text editor rather than a fake paste button.
 - `Layout:Snapshot()` exposes bounded measurement-cache work. Preset changes batch observer work; this is not an FPS claim.
 
-Run `examples/Showcase.luau` with `Poncho.luau` in the executor workspace. It demonstrates real UI state, profiles, search, navigation, bindings, conditional controls, notifications and motion without gameplay mutations. For full visual critique, `examples/Model.luau` is the single-column numbered component catalogue, with Palette tokens, Navigation, Settings and Critique notes pages. Its default loader reads `poncho-model/Poncho.luau`; stage the model beside that exact bundle and run `loadstring(readfile("poncho-model/Model.luau"))()`. Base-layout rows/sections are checked for overlap and containment; interactive popups remain intentionally transient. See `STYLE.md`, `POTASSIUM.md` and `AUDIT.md` for the visual direction, integration boundary and full audit.
+Run `examples/Showcase.luau` with `Poncho.luau` in the executor workspace. It demonstrates real UI state, profiles, search, navigation, bindings, conditional controls, notifications and motion without gameplay mutations. For full visual critique, `examples/Model.luau` is the single-column numbered component catalogue with Palette tokens, Navigation, Settings and Critique notes pages. The Model reads `getgenv().__PONCHO_MODEL_BUNDLE_PATH` (default `poncho-model/Poncho.luau`); the one-line Potassium demo command and staging layout are at the top of this README.
 
 ## Current QoL components
 
