@@ -999,6 +999,7 @@ function Animation:OrbitViewport(viewport, model, options)
     if self._destroyed or not isAlive(viewport) then
         return nil
     end
+    local animation = self
     local previous = self._orbitByViewport[viewport]
     if previous then
         disconnect(previous)
@@ -1007,58 +1008,128 @@ function Animation:OrbitViewport(viewport, model, options)
     pcall(function()
         priorCamera = viewport.CurrentCamera
     end)
-    local camera = Instance.new("Camera")
-    camera.Parent = viewport
+    local camera = options.Camera
+    local createdCamera = not isAlive(camera)
+    if createdCamera then
+        camera = Instance.new("Camera")
+        camera.Parent = viewport
+    end
     pcall(function()
         viewport.CurrentCamera = camera
     end)
     local subject = model
     local createdModel = false
-    if model then
-        local parent
-        pcall(function()
-            parent = model.Parent
+    if model and options.CloneModel ~= false and not isDescendantOrSelf(model, viewport) then
+        local hasArchivable, originalArchivable = pcall(function()
+            return model.Archivable
         end)
-        if parent ~= viewport then
-            local hasArchivable, originalArchivable = pcall(function()
-                return model.Archivable
+        if hasArchivable then
+            pcall(function()
+                model.Archivable = true
             end)
-            if hasArchivable then
-                pcall(function()
-                    model.Archivable = true
-                end)
-            end
-            local cloned, clone = pcall(function()
-                return model:Clone()
+        end
+        local cloned, clone = pcall(function()
+            return model:Clone()
+        end)
+        if hasArchivable then
+            pcall(function()
+                model.Archivable = originalArchivable
             end)
-            if hasArchivable then
-                pcall(function()
-                    model.Archivable = originalArchivable
-                end)
-            end
-            if cloned and clone then
-                subject = clone
-                createdModel = true
-                pcall(function()
-                    subject.Parent = viewport
-                end)
-            else
-                subject = nil
-            end
+        end
+        if cloned and clone then
+            subject = clone
+            createdModel = true
+            pcall(function()
+                subject.Parent = viewport
+            end)
+        else
+            subject = nil
         end
     end
-    local center = options.Center
-    if valueType(center) ~= "Vector3" then
-        center = Vector3.new(0, 0, 0)
+    local center = valueType(options.Center) == "Vector3" and options.Center or Vector3.new(0, 0, 0)
+    local distance = tonumber(options.Distance or options.Radius) or 4
+    if not finite(distance) then distance = 4 end
+    local minimum = tonumber(options.MinDistance) or math.max(0.5, distance * 0.35)
+    if not finite(minimum) then minimum = 0.5 end
+    minimum = math.max(0.1, minimum)
+    local maximum = tonumber(options.MaxDistance) or math.max(12, distance * 3)
+    if not finite(maximum) then maximum = math.max(12, distance * 3) end
+    maximum = math.max(minimum, maximum)
+    distance = clamp(distance, minimum, maximum)
+    local yawRadians = tonumber(options.YawRadians)
+    local yaw = yawRadians and finite(yawRadians) and yawRadians or math.rad(tonumber(options.Yaw or options.Angle) or 45)
+    local minimumPitch = math.rad(tonumber(options.MinPitch) or -55)
+    local maximumPitch = math.rad(tonumber(options.MaxPitch) or 70)
+    if minimumPitch > maximumPitch then minimumPitch, maximumPitch = maximumPitch, minimumPitch end
+    local pitchRadians = tonumber(options.PitchRadians)
+    local pitch
+    if pitchRadians and finite(pitchRadians) then
+        pitch = clamp(pitchRadians, minimumPitch, maximumPitch)
+    else
+        local pitchDegrees = tonumber(options.Pitch)
+        if pitchDegrees == nil then
+            local height = tonumber(options.Height)
+            pitchDegrees = height and math.deg(math.atan(height / math.max(distance, 0.001))) or 8
+        end
+        pitch = clamp(math.rad(pitchDegrees), minimumPitch, maximumPitch)
     end
-    local radius = tonumber(options.Radius) or 6
-    local speed = tonumber(options.Speed) or 0.8
-    local height = tonumber(options.Height) or 1.5
-    local angle = tonumber(options.Angle) or 0
-    local ticker
-    local result = {Camera = camera, Model = subject, Connection = nil}
-    self:_trackMotion({viewport, subject}, function()
-        disconnect(ticker)
+    local dragSensitivity = tonumber(options.DragSensitivity) or 0.012
+    if not finite(dragSensitivity) then dragSensitivity = 0.012 end
+    local zoomSensitivity = tonumber(options.ZoomSensitivity) or math.max(0.25, distance * 0.12)
+    if not finite(zoomSensitivity) then zoomSensitivity = 0.25 end
+    local result = {
+        Camera = camera,
+        Model = subject,
+        Connection = nil,
+        Center = center,
+        Distance = distance,
+        MinDistance = minimum,
+        MaxDistance = maximum,
+        Yaw = yaw,
+        Pitch = pitch,
+        DragSensitivity = dragSensitivity,
+        ZoomSensitivity = zoomSensitivity,
+        AutoRotate = false,
+        DragInput = nil,
+        DragTouch = false,
+        LastPointer = nil,
+        _Ticker = nil,
+        CameraOverride = valueType(options.CameraCFrame) == "CFrame" and options.CameraCFrame or nil,
+        Stopped = false,
+    }
+    local input = self.Input or self:_service("UserInputService")
+    self.Input = input
+    local began
+    local changed
+    local ended
+    local focusReleased
+    local viewportChanged
+    local parentChanged
+    local destroying
+    local cameraParentChanged
+    local cameraDestroying
+    local viewportAncestry
+    local cameraAncestry
+    local targets = {viewport, camera}
+    if subject then targets[#targets + 1] = subject end
+    self:_trackMotion(targets, function()
+        disconnect(result._Ticker)
+        disconnect(began)
+        disconnect(changed)
+        disconnect(ended)
+        disconnect(focusReleased)
+        disconnect(viewportChanged)
+        disconnect(parentChanged)
+        disconnect(destroying)
+        disconnect(cameraParentChanged)
+        disconnect(cameraDestroying)
+        disconnect(viewportAncestry)
+        disconnect(cameraAncestry)
+        result._Ticker = nil
+        result.Connection = nil
+        result.DragInput = nil
+        result.LastPointer = nil
+        result.Stopped = true
         if self._orbitByViewport[viewport] == result then
             self._orbitByViewport[viewport] = nil
         end
@@ -1073,42 +1144,221 @@ function Animation:OrbitViewport(viewport, model, options)
                 end)
             end
         end
-        pcall(function()
-            camera:Destroy()
-        end)
+        if createdCamera then
+            pcall(function()
+                camera:Destroy()
+            end)
+        end
         if createdModel and subject then
             pcall(function()
                 subject:Destroy()
             end)
         end
     end, result, {CFrame = true})
+    local function pointerPosition(event)
+        local ok, position = pcall(function()
+            return event.Position
+        end)
+        local kind = ok and valueType(position) or nil
+        if kind == "Vector3" then
+            return Vector2.new(position.X, position.Y), position.Z
+        end
+        if kind == "Vector2" then
+            return position, nil
+        end
+        return nil, nil
+    end
+    local function matches(event, inputType)
+        local ok, value = pcall(function()
+            return event.UserInputType
+        end)
+        return ok and value == inputType
+    end
+    function result:Refresh()
+        if self.Stopped then return false, "orbit is stopped" end
+        if not isAlive(camera) then
+            self:Disconnect()
+            return false
+        end
+        local target = self.CameraOverride
+        if valueType(target) == "CFrame" then
+            local ok = pcall(function()
+                camera.CFrame = target
+            end)
+            return ok
+        end
+        local horizontal = math.cos(self.Pitch) * self.Distance
+        local position = self.Center + Vector3.new(math.cos(self.Yaw) * horizontal, math.sin(self.Pitch) * self.Distance, math.sin(self.Yaw) * horizontal)
+        local ok = pcall(function()
+            camera.CFrame = CFrame.new(position, self.Center)
+        end)
+        return ok
+    end
+    function result:SetCenter(value)
+        if self.Stopped then return false, "orbit is stopped" end
+        if valueType(value) ~= "Vector3" then return false, "orbit center must be a Vector3" end
+        self.CameraOverride = nil
+        self.Center = value
+        return self:Refresh()
+    end
+    function result:SetDistance(value)
+        if self.Stopped then return false, "orbit is stopped" end
+        value = tonumber(value)
+        if not value or not finite(value) then return false, "orbit distance must be finite" end
+        self.CameraOverride = nil
+        self.Distance = clamp(value, self.MinDistance, self.MaxDistance)
+        return self:Refresh()
+    end
+    function result:Drag(delta)
+        if self.Stopped then return false, "orbit is stopped" end
+        if valueType(delta) ~= "Vector2" then return false, "orbit drag must be a Vector2" end
+        self.CameraOverride = nil
+        self.Yaw -= delta.X * self.DragSensitivity
+        self.Pitch = clamp(self.Pitch - delta.Y * self.DragSensitivity, minimumPitch, maximumPitch)
+        return self:Refresh()
+    end
+    function result:Zoom(delta)
+        if self.Stopped then return false, "orbit is stopped" end
+        delta = tonumber(delta)
+        if not delta or not finite(delta) then return false, "orbit zoom must be finite" end
+        return self:SetDistance(self.Distance - delta * self.ZoomSensitivity)
+    end
+    local function stopTicker()
+        disconnect(result._Ticker)
+        result._Ticker = nil
+        result.Connection = nil
+    end
+    function result:SetAutoRotate(enabled)
+        if self.Stopped then return false, "orbit is stopped" end
+        self.AutoRotate = enabled == true
+        stopTicker()
+        if self.AutoRotate then self.CameraOverride = nil end
+        if not self.AutoRotate or animation._destroyed or animation:_disabled() then return true end
+        local speed = tonumber(options.Speed) or 0.8
+        if not finite(speed) then speed = 0.8 end
+        result._Ticker = animation:_every(function(delta)
+            if animation._destroyed or not isAlive(viewport) then
+                result:Disconnect()
+                return
+            end
+            result.Yaw += (tonumber(delta) or 0) * speed * animation:_speed()
+            result:Refresh()
+        end, result)
+        result.Connection = result._Ticker
+        return true
+    end
+    began = viewport.InputBegan and viewport.InputBegan:Connect(function(event)
+        if matches(event, Enum.UserInputType.MouseButton1) or matches(event, Enum.UserInputType.Touch) then
+            local point = pointerPosition(event)
+            if point then
+                result.DragInput = event
+                result.DragTouch = matches(event, Enum.UserInputType.Touch)
+                result.LastPointer = point
+            end
+        end
+    end)
+    if input then
+        changed = input.InputChanged and input.InputChanged:Connect(function(event)
+            if not result.DragInput then return end
+            local accepted = result.DragTouch and event == result.DragInput or (not result.DragTouch and matches(event, Enum.UserInputType.MouseMovement))
+            if not accepted then return end
+            local point = pointerPosition(event)
+            if point and result.LastPointer then
+                result:Drag(point - result.LastPointer)
+                result.LastPointer = point
+            end
+        end)
+        ended = input.InputEnded and input.InputEnded:Connect(function(event)
+            if not result.DragInput then return end
+            if (result.DragTouch and event == result.DragInput) or (not result.DragTouch and matches(event, Enum.UserInputType.MouseButton1)) then
+                result.DragInput = nil
+                result.LastPointer = nil
+            end
+        end)
+        focusReleased = input.WindowFocusReleased and input.WindowFocusReleased:Connect(function()
+            result.DragInput = nil
+            result.DragTouch = false
+            result.LastPointer = nil
+        end)
+    end
+    viewportChanged = viewport.InputChanged and viewport.InputChanged:Connect(function(event)
+        if matches(event, Enum.UserInputType.MouseWheel) then
+            local _, delta = pointerPosition(event)
+            if delta then result:Zoom(delta) end
+        end
+    end)
+    local parentSignal
+    pcall(function()
+        parentSignal = viewport:GetPropertyChangedSignal("Parent")
+    end)
+    if parentSignal and type(parentSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return parentSignal:Connect(function()
+                if not isAlive(viewport) then result:Disconnect() end
+            end)
+        end)
+        if ok then parentChanged = connection end
+    end
+    local destroyingSignal
+    pcall(function()
+        destroyingSignal = viewport.Destroying
+    end)
+    if destroyingSignal and type(destroyingSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return destroyingSignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then destroying = connection end
+    end
+    local cameraParentSignal
+    pcall(function()
+        cameraParentSignal = camera:GetPropertyChangedSignal("Parent")
+    end)
+    if cameraParentSignal and type(cameraParentSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return cameraParentSignal:Connect(function()
+                if not isAlive(camera) then result:Disconnect() end
+            end)
+        end)
+        if ok then cameraParentChanged = connection end
+    end
+    local cameraDestroyingSignal
+    pcall(function()
+        cameraDestroyingSignal = camera.Destroying
+    end)
+    if cameraDestroyingSignal and type(cameraDestroyingSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return cameraDestroyingSignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then cameraDestroying = connection end
+    end
+    local viewportAncestrySignal
+    pcall(function()
+        viewportAncestrySignal = viewport.AncestryChanged
+    end)
+    if viewportAncestrySignal and type(viewportAncestrySignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return viewportAncestrySignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then viewportAncestry = connection end
+    end
+    local cameraAncestrySignal
+    pcall(function()
+        cameraAncestrySignal = camera.AncestryChanged
+    end)
+    if cameraAncestrySignal and type(cameraAncestrySignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return cameraAncestrySignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then cameraAncestry = connection end
+    end
     function result:Stop()
         return self:Disconnect()
     end
     result.Destroy = result.Stop
     result.Cancel = result.Stop
     self._orbitByViewport[viewport] = result
-    local function update(delta)
-        if self._destroyed or not isAlive(viewport) then
-            result:Disconnect()
-            return
-        end
-        angle += (tonumber(delta) or 0) * speed * self:_speed()
-        local position = Vector3.new(center.X + math.cos(angle) * radius, center.Y + height, center.Z + math.sin(angle) * radius)
-        pcall(function()
-            camera.CFrame = CFrame.new(position, center)
-        end)
-    end
-    if self:_disabled() then
-        update(0)
-        result.Connection = {Disconnect = function() end, Cancel = function() end, Destroy = function() end}
-        return result
-    end
-    ticker = self:_every(update, result)
-    if not ticker then
-        ticker = {Disconnect = function() end, Cancel = function() end, Destroy = function() end}
-    end
-    result.Connection = ticker
+    result:Refresh()
+    result:SetAutoRotate(options.AutoRotate == true)
     return result
 end
 
@@ -3595,30 +3845,6 @@ local function canInteract(library, target, point)
     return true
 end
 
-local function cursorTargets(library, options)
-    local targets, seen = {}, {}
-    local function add(target)
-        if target and not seen[target] and ownedTarget(library, target) then
-            seen[target] = true
-            targets[#targets + 1] = target
-        end
-    end
-    if type(options.Targets) == "table" then
-        for _, target in ipairs(options.Targets) do add(target) end
-    elseif options.Target then
-        add(options.Target)
-    else
-        for _, window in ipairs(library.Windows or {}) do add(window.Root) end
-        if library.Popup and library.Popup.Active then add(library.Popup.Active.Root) end
-        add(library.PinnedBar)
-        add(library.Tooltip)
-        if library.NotificationLayer then
-            for _, child in ipairs(library.NotificationLayer:GetChildren()) do add(child) end
-        end
-    end
-    return targets
-end
-
 function Extras.Cursor(library, options)
     options = type(options) == "table" and options or {}
     local parent = options.Parent or library.TooltipLayer or library.Layer
@@ -3670,20 +3896,13 @@ function Extras.Cursor(library, options)
         end
     end
 
-    function handle:_OverOwnedUI(point)
-        for _, target in ipairs(cursorTargets(library, options)) do
-            if canInteract(library, target, point) then return true end
-        end
-        return false
-    end
-
     function handle:Update(point)
         if self.Destroyed then return false, "cursor is destroyed" end
         if typeof(point) ~= "Vector2" then return false, "expected pointer position" end
         local parentPosition = root.Parent and getProperty(root.Parent, "AbsolutePosition") or Vector2.new(0, 0)
         if typeof(parentPosition) ~= "Vector2" then parentPosition = Vector2.new(0, 0) end
         root.Position = UDim2.fromOffset(point.X - parentPosition.X, point.Y - parentPosition.Y)
-        local show = self.Enabled and visible(library) and self:_OverOwnedUI(point)
+        local show = self.Enabled and visible(library)
         root.Visible = show
         if show then self:_HideNativeCursor() else self:_RestoreMouseIcon() end
         return show
@@ -3723,6 +3942,9 @@ function Extras.Cursor(library, options)
         connectSignal(handle.Scope, handle.Input.WindowFocusReleased, function()
             root.Visible = false
             handle:_RestoreMouseIcon()
+        end)
+        connectSignal(handle.Scope, handle.Input.WindowFocused, function()
+            if handle.Enabled and visible(library) then handle:_UpdateFromMouse() end
         end)
     end
     followVisibility(library, handle.Scope, function(isVisible)
@@ -3824,21 +4046,30 @@ local function bindingRows(library)
     local rows = {}
     for _, widget in ipairs(library.Widgets or {}) do
         local kind = widget.Kind
-        local binding = widget.Binding
-        local mode = widget.BindingMode
-        if not widget.Destroyed and widget.Enabled ~= false and (kind == "Toggle" or kind == "Keybind") and (binding ~= nil or mode == "Always") then
-            local key = "None"
-            if library.Input and type(library.Input.Label) == "function" then
-                local ok, label = pcall(library.Input.Label, library.Input, binding)
-                if ok and type(label) == "string" then key = label end
+        local handle = widget.BindingConnection
+        local record = handle and handle.Record
+        if not widget.Destroyed and widget.Enabled ~= false and (kind == "Toggle" or kind == "Keybind") and type(record) == "table" and record.Active == true then
+            local binding = record.Binding
+            local mode = record.Mode or widget.BindingMode or "Toggle"
+            local active = record.ActiveState == true
+            if type(handle.GetState) == "function" then
+                local ok, state = pcall(handle.GetState, handle)
+                if ok then active = state == true end
             end
-            rows[#rows + 1] = {
-                Widget = widget,
-                Name = tostring(widget.Name or kind),
-                Key = key,
-                Mode = mode or "Toggle",
-                Active = widget.Active == true,
-            }
+            if binding ~= nil or (mode == "Always" and active) then
+                local key = "None"
+                if library.Input and type(library.Input.Label) == "function" then
+                    local ok, label = pcall(library.Input.Label, library.Input, binding)
+                    if ok and type(label) == "string" then key = label end
+                end
+                rows[#rows + 1] = {
+                    Widget = widget,
+                    Name = tostring(widget.Name or kind),
+                    Key = key,
+                    Mode = mode,
+                    Active = active,
+                }
+            end
         end
     end
     table.sort(rows, function(left, right)
@@ -3907,16 +4138,52 @@ function Extras.KeybindList(library, options)
         if self.Destroyed then return false, "keybind list is destroyed" end
         self.Rows = bindingRows(library)
         for _, child in ipairs(body:GetChildren()) do dispose(library, child) end
-        local rowHeight = 22
+        local rowHeight, rowGap = 34, 4
         for index, row in ipairs(self.Rows) do
-            local line = library.Layout:Text(body, row.Name .. "  " .. row.Key, {Name = "Binding", Role = row.Active and "TextStrong" or "Text", Size = 11, ZIndex = root.ZIndex + 1})
-            line.Position = UDim2.fromOffset(2, (index - 1) * rowHeight)
-            line.Size = UDim2.new(1, -84, 0, rowHeight)
-            local state = library.Layout:Text(body, row.Mode .. (row.Active and " • ON" or " • OFF"), {Name = "State", Role = row.Active and "Accent" or "TextMuted", Size = 10, Align = Enum.TextXAlignment.Right, ZIndex = root.ZIndex + 1})
-            state.Position = UDim2.new(1, -82, 0, (index - 1) * rowHeight)
-            state.Size = UDim2.fromOffset(80, rowHeight)
+            local top = (index - 1) * (rowHeight + rowGap)
+            local rowRoot = Util.Create("Frame", {
+                Name = row.Name,
+                BackgroundColor3 = theme(library, row.Active and "SurfaceHover" or "Surface", Color3.fromRGB(24, 24, 28)),
+                BackgroundTransparency = row.Active and 0.04 or 0.18,
+                Position = UDim2.fromOffset(0, top),
+                Size = UDim2.new(1, 0, 0, rowHeight),
+                ZIndex = root.ZIndex + 1,
+            }, body)
+            bindTheme(library, rowRoot, row.Active and "SurfaceHover" or "Surface", "BackgroundColor3")
+            if library.Layout then
+                library.Layout:Round(rowRoot, 5)
+                library.Layout:Stroke(rowRoot, "Stroke", 0.78)
+            end
+            local indicator = Util.Create("Frame", {
+                Name = "Indicator",
+                BackgroundColor3 = theme(library, row.Active and "Accent" or "TextMuted", Color3.fromRGB(150, 150, 160)),
+                BackgroundTransparency = row.Active and 0 or 0.45,
+                Position = UDim2.fromOffset(0, 7),
+                Size = UDim2.fromOffset(2, rowHeight - 14),
+                ZIndex = rowRoot.ZIndex + 1,
+            }, rowRoot)
+            bindTheme(library, indicator, row.Active and "Accent" or "TextMuted", "BackgroundColor3")
+            local name = library.Layout:Text(rowRoot, row.Name, {Name = "Name", Role = row.Active and "TextStrong" or "Text", Size = 11, ZIndex = rowRoot.ZIndex + 1})
+            name.Position = UDim2.fromOffset(9, 3)
+            name.Size = UDim2.new(1, -102, 0, 16)
+            local mode = library.Layout:Text(rowRoot, string.upper(tostring(row.Mode)), {Name = "Mode", Role = "TextMuted", Size = 9, ZIndex = rowRoot.ZIndex + 1})
+            mode.Position = UDim2.fromOffset(9, 17)
+            mode.Size = UDim2.new(1, -102, 0, 14)
+            local key = library.Layout:Text(rowRoot, row.Key, {Name = "Key", Role = "TextStrong", Size = 9, Align = Enum.TextXAlignment.Center, ZIndex = rowRoot.ZIndex + 2})
+            key.BackgroundColor3 = theme(library, "SurfaceRaised", Color3.fromRGB(32, 32, 36))
+            key.BackgroundTransparency = 0.08
+            key.Position = UDim2.new(1, -88, 0.5, -11)
+            key.Size = UDim2.fromOffset(48, 22)
+            bindTheme(library, key, "SurfaceRaised", "BackgroundColor3")
+            if library.Layout then
+                library.Layout:Round(key, 4)
+                library.Layout:Stroke(key, "Stroke", 0.72)
+            end
+            local state = library.Layout:Text(rowRoot, row.Active and "ON" or "OFF", {Name = "State", Role = row.Active and "Accent" or "TextMuted", Size = 9, Align = Enum.TextXAlignment.Center, ZIndex = rowRoot.ZIndex + 1})
+            state.Position = UDim2.new(1, -37, 0.5, -10)
+            state.Size = UDim2.fromOffset(32, 20)
         end
-        root.Size = UDim2.fromOffset(root.Size.X.Offset, 30 + #self.Rows * rowHeight)
+        root.Size = UDim2.fromOffset(root.Size.X.Offset, 34 + #self.Rows * rowHeight + math.max(0, #self.Rows - 1) * rowGap)
         root.Visible = self.Enabled and visible(library) and #self.Rows > 0
         self:_WatchRows()
         if schedule ~= false then self:_ScheduleRefresh() end
@@ -4370,18 +4637,44 @@ function Extras.Viewport(library, parent, options)
     handle.Enabled = options.Visible ~= false
     handle.MaxDescendants = math.floor(clampNumber(options.MaxDescendants, 300, 1, 1000))
     handle.Primitives = {}
-    handle.OrbitRequested = options.Orbit == true
+    handle.AutoRotateRequested = options.AutoRotate == true or options.Orbit == true
     handle.OrbitOptions = type(options.OrbitOptions) == "table" and options.OrbitOptions or {}
+    handle.OrbitState = nil
 
     function handle:_StopOrbit()
+        local orbit = self.OrbitHandle
+        if orbit then
+            self.OrbitState = {
+                Center = orbit.Center,
+                Distance = orbit.Distance,
+                MinDistance = orbit.MinDistance,
+                MaxDistance = orbit.MaxDistance,
+                Yaw = orbit.Yaw,
+                Pitch = orbit.Pitch,
+                CameraCFrame = orbit.CameraOverride,
+            }
+        end
         self.Scope:Clean("viewport-orbit")
         self.OrbitHandle = nil
     end
 
     function handle:_StartOrbit()
-        if self.Destroyed or not self.OrbitRequested or self.OrbitHandle or not self.Model or not root.Visible or not visible(library) then return true end
+        if self.Destroyed or self.OrbitHandle or not root.Visible or not visible(library) then return true end
         if type(library.Orbit) ~= "function" then return false, "Poncho orbit support is unavailable" end
-        local orbit = library:Orbit(frame, self.Model, self.OrbitOptions)
+        local settings = {}
+        for name, value in pairs(self.OrbitOptions) do settings[name] = value end
+        if self.OrbitState then
+            for _, name in ipairs({"Center", "Distance", "MinDistance", "MaxDistance"}) do
+                if self.OrbitState[name] ~= nil then settings[name] = self.OrbitState[name] end
+            end
+            settings.YawRadians = self.OrbitState.Yaw
+            settings.PitchRadians = self.OrbitState.Pitch
+            settings.CameraCFrame = self.OrbitState.CameraCFrame
+        end
+        settings.Camera = camera
+        settings.CloneModel = false
+        settings.AutoRotate = self.AutoRotateRequested
+        local orbit = library:Orbit(frame, self.Model, settings)
         if not orbit then return false, "viewport orbit could not start" end
         self.OrbitHandle = orbit
         self.Scope:Give(orbit, "viewport-orbit")
@@ -4477,13 +4770,42 @@ function Extras.Viewport(library, parent, options)
             center = (minimum + maximum) * 0.5
             size = maximum - minimum
         end
-        local targetCamera = getProperty(frame, "CurrentCamera")
-        if not isA(targetCamera, "Camera") then targetCamera = camera end
-        local fieldOfView = clampNumber(getProperty(targetCamera, "FieldOfView"), 70, 20, 110)
-        local radius = math.max(2, math.max(size.X, size.Y, size.Z) * 0.65)
-        local distance = radius / math.tan(math.rad(fieldOfView * 0.5)) * 1.5
-        local position = center + Vector3.new(distance, distance * 0.55, distance)
-        local ok, detail = pcall(function() targetCamera.CFrame = CFrame.new(position, center) end)
+        pcall(function() frame.CurrentCamera = camera end)
+        local fieldOfView = clampNumber(getProperty(camera, "FieldOfView"), 70, 20, 110)
+        local focusOffset = Vector3.new(0, size.Y * 0.08, 0)
+        local focus = center + focusOffset
+        local verticalHalf = math.rad(fieldOfView * 0.5)
+        local viewportSize = getProperty(frame, "AbsoluteSize")
+        local aspect = 1
+        if typeof(viewportSize) == "Vector2" and viewportSize.X > 0 and viewportSize.Y > 0 then aspect = viewportSize.X / viewportSize.Y end
+        local horizontalHalf = math.atan(math.tan(verticalHalf) * aspect)
+        local viewHalf = math.max(math.rad(1), math.min(verticalHalf, horizontalHalf))
+        local radius = math.max(1, size.Magnitude * 0.5 + focusOffset.Magnitude)
+        local distance = radius / math.sin(viewHalf) * 1.05
+        local started = self:_StartOrbit()
+        if started and self.OrbitHandle then
+            local maximumDistance = tonumber(self.OrbitHandle.MaxDistance) or distance
+            self.OrbitHandle.MaxDistance = math.max(maximumDistance, distance)
+            local centered, centerDetail = self.OrbitHandle:SetCenter(focus)
+            if not centered then return false, tostring(centerDetail) end
+            local fitted, distanceDetail = self.OrbitHandle:SetDistance(distance)
+            if not fitted then return false, tostring(distanceDetail) end
+            return true
+        end
+        local position = focus + Vector3.new(distance, distance * 0.18, distance)
+        local cframe = CFrame.new(position, focus)
+        local offset = position - focus
+        local fallbackDistance = offset.Magnitude
+        local state = self.OrbitState or {}
+        state.Center = focus
+        state.Distance = fallbackDistance
+        state.MinDistance = math.min(Util.Finite(state.MinDistance, fallbackDistance), fallbackDistance)
+        state.MaxDistance = math.max(Util.Finite(state.MaxDistance, fallbackDistance), fallbackDistance)
+        state.Yaw = math.atan2(offset.Z, offset.X)
+        state.Pitch = math.asin(Util.Clamp(offset.Y / math.max(fallbackDistance, 0.1), -1, 1))
+        state.CameraCFrame = cframe
+        self.OrbitState = state
+        local ok, detail = pcall(function() camera.CFrame = cframe end)
         return ok, ok and nil or tostring(detail)
     end
 
@@ -4491,6 +4813,21 @@ function Extras.Viewport(library, parent, options)
         if self.Destroyed then return false, "viewport preview is destroyed" end
         if typeof(cframe) ~= "CFrame" then return false, "camera must be a CFrame" end
         self:_StopOrbit()
+        local state = self.OrbitState or {}
+        local distance = Util.Finite(state.Distance, 4)
+        distance = math.max(0.1, distance)
+        local position, lookVector = cframe.Position, cframe.LookVector
+        if typeof(position) == "Vector3" and typeof(lookVector) == "Vector3" then
+            local center = position + lookVector * distance
+            local offset = position - center
+            state.Center = center
+            state.Distance = distance
+            state.MaxDistance = math.max(Util.Finite(state.MaxDistance, distance), distance)
+            state.Yaw = math.atan2(offset.Z, offset.X)
+            state.Pitch = math.asin(Util.Clamp(offset.Y / distance, -1, 1))
+            state.CameraCFrame = cframe
+            self.OrbitState = state
+        end
         local ok, detail = pcall(function() camera.CFrame = cframe end)
         return ok, ok and nil or tostring(detail)
     end
@@ -4498,11 +4835,18 @@ function Extras.Viewport(library, parent, options)
     function handle:SetOrbit(enabled, settings)
         if self.Destroyed then return false, "viewport preview is destroyed" end
         if settings ~= nil and type(settings) ~= "table" then return false, "orbit settings must be a table" end
-        if settings then self.OrbitOptions = settings end
-        self.OrbitRequested = enabled == true
-        self:_StopOrbit()
-        if not self.OrbitRequested then return true end
-        return self:_StartOrbit()
+        if settings then
+            self:_StopOrbit()
+            self.OrbitOptions = settings
+            self.OrbitState = nil
+        end
+        self.AutoRotateRequested = enabled == true
+        local started, reason = self:_StartOrbit()
+        if not started then return false, reason end
+        if self.OrbitHandle and type(self.OrbitHandle.SetAutoRotate) == "function" then
+            return self.OrbitHandle:SetAutoRotate(self.AutoRotateRequested)
+        end
+        return true
     end
 
     function handle:SetLighting(settings)
@@ -6756,13 +7100,13 @@ Theme.__index = Theme
 
 local defaults = {
     Window = "#0D0D10", Surface = "#141417", SurfaceRaised = "#202024", SurfaceHover = "#2B2B31",
-    Stroke = "#44444B", StrokeStrong = "#72727C", Accent = "#F2F2F5", AccentSoft = "#34343B", AccentWarm = "#E6E6EB",
+    Stroke = "#44444B", StrokeStrong = "#72727C", Accent = "#F2F2F5", AccentSoft = "#34343B", AccentWarm = "#F2DFC0",
     Rain = "#D8D8E1", Text = "#D2D2DB", TextStrong = "#F8F8FB", TextMuted = "#9898A6", TextDisabled = "#60606A",
     Success = "#A5D6B6", Warning = "#FFD166", Error = "#FF5C5C", Info = "#E6E6EB", Black = "#000000", White = "#FFFFFF", Transparent = "#FFFFFF",
 }
 
 Theme.Presets = {
-    Poncho = {Window = "#101010", Surface = "#181818", SurfaceRaised = "#262626", SurfaceHover = "#323232", Stroke = "#454545", StrokeStrong = "#787878", Accent = "#F4F4F4", AccentSoft = "#353535", AccentWarm = "#E6E6E6", Rain = "#DADADA", Text = "#D4D4D4", TextStrong = "#F8F8F8", TextMuted = "#A0A0A0", TextDisabled = "#686868", Info = "#8FB9E8"},
+    Poncho = {Window = "#101010", Surface = "#181818", SurfaceRaised = "#262626", SurfaceHover = "#323232", Stroke = "#454545", StrokeStrong = "#787878", Accent = "#F4F4F4", AccentSoft = "#353535", AccentWarm = "#F2DFC0", Rain = "#DADADA", Text = "#D4D4D4", TextStrong = "#F8F8F8", TextMuted = "#A0A0A0", TextDisabled = "#686868", Info = "#8FB9E8"},
     Mono = {},
     Graphite = {Window = "#111214", Surface = "#191B1E", SurfaceRaised = "#222429", SurfaceHover = "#2C2F35", Stroke = "#3C3F45", StrokeStrong = "#626873", Accent = "#ECEEF2", AccentSoft = "#30343B", Text = "#D1D5DC", TextStrong = "#F4F6F8", TextMuted = "#A0A6B0", TextDisabled = "#6D737E"},
     Slate = {Window = "#101318", Surface = "#191E26", SurfaceRaised = "#232A35", SurfaceHover = "#2D3745", Stroke = "#3D4858", StrokeStrong = "#63748D", Accent = "#8FB9E8", AccentSoft = "#293C52", Text = "#D1D8E2", TextStrong = "#F2F5FA", TextMuted = "#A2ADBD"},
@@ -7613,23 +7957,28 @@ function Widgets.Button(context, options)
     self.Callback = nil
     local button = field(self, "TextButton", options.Text or self.Name)
     local holdDuration = options.HoldDuration ~= nil and math.max(0, Util.Finite(options.HoldDuration, 0)) or nil
-    local wash, glow, halo, caption
+    local wash, glow, halo, caption, washCaption
     if holdDuration ~= nil then
         button.ClipsDescendants = true
-        wash = Util.Create("Frame", {Name = "HoldWash", Active = false, BackgroundColor3 = self.Library.Theme:Get("Accent"), BackgroundTransparency = 0.65, Size = UDim2.fromScale(0, 1), ZIndex = button.ZIndex + 1}, button)
-        self.Library.Theme:Bind(wash, "Accent", "BackgroundColor3")
+        wash = Util.Create("Frame", {Name = "HoldWash", Active = false, BackgroundColor3 = self.Library.Theme:Get("AccentWarm"), BackgroundTransparency = 0.22, ClipsDescendants = true, Size = UDim2.fromScale(0, 1), ZIndex = button.ZIndex + 1}, button)
+        self.Library.Theme:Bind(wash, "AccentWarm", "BackgroundColor3")
         self.Library.Layout:Round(wash)
         Util.Create("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0)})}, wash)
-        glow = Util.Create("Frame", {Name = "HoldGlow", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 24, 1, 0), BackgroundColor3 = self.Library.Theme:Get("White"), BackgroundTransparency = 0.32, Visible = false, ZIndex = button.ZIndex + 1}, button)
+        glow = Util.Create("Frame", {Name = "HoldGlow", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 24, 1, 0), BackgroundColor3 = self.Library.Theme:Get("AccentWarm"), BackgroundTransparency = 0.18, Visible = false, ZIndex = button.ZIndex + 1}, button)
+        self.Library.Theme:Bind(glow, "AccentWarm", "BackgroundColor3")
         Util.Create("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.1), NumberSequenceKeypoint.new(1, 1)})}, glow)
-        halo = Util.Create("UIStroke", {Name = "HoldHalo", Color = self.Library.Theme:Get("White"), Thickness = 1.5, Transparency = 1}, button)
+        halo = Util.Create("UIStroke", {Name = "HoldHalo", Color = self.Library.Theme:Get("AccentWarm"), Thickness = 1.5, Transparency = 1}, button)
+        self.Library.Theme:Bind(halo, "AccentWarm", "Color")
         caption = self.Library.Layout:Text(button, button.Text, {Name = "HoldCaption", Role = "TextStrong", Size = button.TextSize, Weight = Enum.FontWeight.SemiBold, Align = Enum.TextXAlignment.Center, ZIndex = button.ZIndex + 2})
         caption.Size = UDim2.fromScale(1, 1)
+        washCaption = self.Library.Layout:Text(wash, button.Text, {Name = "HoldWashCaption", Role = "Window", Size = button.TextSize, Weight = Enum.FontWeight.SemiBold, Align = Enum.TextXAlignment.Center, ZIndex = button.ZIndex + 3})
+        washCaption.Size = UDim2.fromScale(1, 1)
         button.TextTransparency = 1
         local refresh = self.Refresh
         function self:Refresh(width)
             refresh(self, width)
             self.Library.Theme:Bind(caption, self.Enabled and "TextStrong" or "TextDisabled", "TextColor3")
+            self.Library.Theme:Bind(washCaption, "Window", "TextColor3")
         end
     end
     local singleStamp
@@ -7655,6 +8004,7 @@ function Widgets.Button(context, options)
         if wash then
             local value = Util.Clamp(progress, 0, 1)
             wash.Size = UDim2.fromScale(value, 1)
+            washCaption.Size = UDim2.new(value > 0 and 1 / value or 1, 0, 1, 0)
             glow.Position = UDim2.fromScale(value, 0.5)
             glow.Visible = value > 0
             halo.Transparency = value > 0 and 0.65 - value * 0.3 or 1
@@ -8047,7 +8397,7 @@ function Widgets.ColorPicker(context, options)
             local title = self.Library.Layout:Text(content, self.Name, {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold})
             title.Size = UDim2.new(1, 0, 0, 20)
 
-            local preview = Util.Create("Frame", {Name = "ColorPreview", Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 34)}, content)
+            local preview = Util.Create("Frame", {Name = "ColorPreview", Position = UDim2.fromOffset(0, 26), Size = UDim2.fromOffset(84, 34)}, content)
             self.Library.Layout:Round(preview, 6)
             checker(preview, "PreviewAlpha")
             local currentPreview = Util.Create("Frame", {Name = "CurrentPreview", BackgroundColor3 = self:GetColor(), Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), ZIndex = 2}, preview)
@@ -8095,19 +8445,23 @@ function Widgets.ColorPicker(context, options)
             alphaColor.ZIndex = 2
             alphaGradient.Transparency = NumberSequence.new(1, 0)
 
-            local precise = self.Library.Layout:Button(content, "Precise entry", scope, {Name = "PreciseEntryButton", Align = Enum.TextXAlignment.Left, Padding = 9, TextSize = 12})
-            precise.Position = UDim2.fromOffset(0, 232)
-            precise.Size = UDim2.new(1, 0, 0, 24)
-            local entries = Util.Create("Frame", {Name = "PreciseEntry", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 72), Visible = self.PreciseExpanded == true}, content)
-            local hex = self.Library.Layout:Text(entries, "", {Class = "TextBox", Name = "Hex", Role = "TextStrong", Size = 12})
-            hex.Position = UDim2.fromOffset(0, 0)
-            hex.Size = UDim2.new(0.62, -4, 0, 26)
+            local hexLabel = self.Library.Layout:Text(content, "Hex color", {Name = "HexLabel", Role = "TextMuted", Size = 11})
+            hexLabel.Position = UDim2.fromOffset(92, 26)
+            hexLabel.Size = UDim2.new(1, -92, 0, 10)
+            local hex = self.Library.Layout:Text(content, "", {Class = "TextBox", Name = "Hex", Role = "TextStrong", Size = 12})
+            hex.PlaceholderText = "#RGB or #RRGGBB"
+            hex.Position = UDim2.fromOffset(92, 38)
+            hex.Size = UDim2.new(1, -92, 0, 22)
             hex.BackgroundTransparency = 0
             self.Library.Theme:Bind(hex, "Window", "BackgroundColor3")
             self.Library.Layout:Round(hex, 6)
+            local precise = self.Library.Layout:Button(content, "RGB & alpha controls", scope, {Name = "PreciseEntryButton", Align = Enum.TextXAlignment.Left, Padding = 9, TextSize = 12})
+            precise.Position = UDim2.fromOffset(0, 232)
+            precise.Size = UDim2.new(1, 0, 0, 24)
+            local entries = Util.Create("Frame", {Name = "PreciseEntry", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 72), Visible = self.PreciseExpanded == true}, content)
             local alphaBox = self.Library.Layout:Text(entries, "", {Class = "TextBox", Name = "AlphaValue", Role = "TextStrong", Size = 12, Align = Enum.TextXAlignment.Center})
-            alphaBox.Position = UDim2.new(0.62, 4, 0, 0)
-            alphaBox.Size = UDim2.new(0.38, -4, 0, 26)
+            alphaBox.Position = UDim2.fromOffset(0, 0)
+            alphaBox.Size = UDim2.new(1, 0, 0, 26)
             alphaBox.BackgroundTransparency = 0
             self.Library.Theme:Bind(alphaBox, "Window", "BackgroundColor3")
             self.Library.Layout:Round(alphaBox, 6)
@@ -8121,7 +8475,7 @@ function Widgets.ColorPicker(context, options)
                 self.Library.Layout:Round(box, 6)
                 channels[name] = box
             end
-            local status = self.Library.Layout:Text(content, "Drag the wheel • values save live", {Name = "PickerStatus", Role = "TextMuted", Size = 11})
+            local status = self.Library.Layout:Text(content, "Hex saves on focus loss • drag the wheel for hue", {Name = "PickerStatus", Role = "TextMuted", Size = 11})
             status.Position = UDim2.fromOffset(0, 264)
             status.Size = UDim2.new(1, 0, 0, 16)
 
@@ -8129,7 +8483,7 @@ function Widgets.ColorPicker(context, options)
                 entries.Visible = self.PreciseExpanded == true
                 status.Visible = true
                 status.Position = UDim2.fromOffset(0, entries.Visible and 340 or 264)
-                precise.Text = entries.Visible and "Hide precise entry" or "Precise entry"
+                precise.Text = entries.Visible and "Hide RGB & alpha controls" or "RGB & alpha controls"
                 popup:Resize(Vector2.new(272, entries.Visible and 376 or 304))
             end
 
@@ -8145,7 +8499,7 @@ function Widgets.ColorPicker(context, options)
                 alphaMarker.Position = UDim2.new(self.Value.A, 0, 0.5, 0)
                 currentPreview.BackgroundColor3 = self:GetColor()
                 currentPreview.BackgroundTransparency = 1 - self.Value.A
-                previewValue.Text = Util.ColorToHex(self:GetColor()) .. "  " .. tostring(math.floor(self.Value.A * 100 + 0.5)) .. "%"
+                previewValue.Text = tostring(math.floor(self.Value.A * 100 + 0.5)) .. "%"
                 hex.Text = Util.ColorToHex(self:GetColor())
                 alphaBox.Text = tostring(math.floor(self.Value.A * 100 + 0.5)) .. "%"
                 for name, box in pairs(channels) do box.Text = tostring(math.floor(self.Value[name] * 255 + 0.5)) end
@@ -8189,7 +8543,7 @@ function Widgets.ColorPicker(context, options)
                 local color = Util.ColorFromHex(hex.Text)
                 if color then
                     self:Set({R = color.R, G = color.G, B = color.B, A = self.Value.A})
-                    status.Text = "Drag the wheel • values save live"
+                    status.Text = "Hex saved • drag the wheel for hue"
                 else
                     status.Text = "Enter #RGB or #RRGGBB"
                 end
@@ -8767,15 +9121,16 @@ function Tab:_LayoutContent()
         self.Library.Theme:Bind(subtab.Button, active and "TextStrong" or "TextMuted", "TextColor3")
         self.Library.Theme:Bind(subtab.Button, "SurfaceHover", "BackgroundColor3")
         local padding = subtab.Button:FindFirstChildOfClass("UIPadding")
-        if padding then padding.PaddingLeft = UDim.new(0, sidebar and 24 or 8) end
+        subtab.Button.TextSize = 12
+        if padding then padding.PaddingLeft = UDim.new(0, sidebar and 30 or 8) end
         if sidebar then
             subtab.Button.BackgroundTransparency = 1
             self.Library.Animation:Cancel(subtab.Border, "Transparency")
             subtab.Border.Transparency = 1
             subtab.Pill.Visible = active
-            subtab.Pill.Position = UDim2.fromOffset(14, 2)
-            subtab.Pill.Size = UDim2.fromOffset(self.Library.Layout:Measure("— " .. subtab.Name, 12) + 20, 24)
-            subtab.PillBorder.Transparency = active and 0.5 or 1
+            subtab.Pill.Position = UDim2.fromOffset(20, 2)
+            subtab.Pill.Size = UDim2.fromOffset(self.Library.Layout:Measure(subtab.Name, subtab.Button.TextSize) + 20, 24)
+            subtab.PillBorder.Transparency = active and 0.42 or 1
             local shown = self.Window.ActiveTab == self and not self.Window.Minimized
             if subtab.Button.Parent ~= self.Window.TabScroller then
                 subtab.Button.Parent = self.Window.TabScroller
@@ -8783,7 +9138,7 @@ function Tab:_LayoutContent()
                 subtab.SidebarShown = false
             end
             subtab.Button.LayoutOrder = self.Button.LayoutOrder + index
-            subtab.Button.Text = "— " .. subtab.Name
+            subtab.Button.Text = subtab.Name
             subtab.Button.TextXAlignment = Enum.TextXAlignment.Left
             local target = UDim2.new(1, -14, 0, 28)
             if shown and not subtab.SidebarShown then
@@ -8829,8 +9184,8 @@ function Tab:_LayoutTree()
     local parent = self.Window.Sidebar
     local tabPosition = self.Button.AbsolutePosition
     local tabSize = self.Button.AbsoluteSize
-    local stemX = (tabPosition.X - parent.AbsolutePosition.X) / scale + 6
-    local startY = (tabPosition.Y - parent.AbsolutePosition.Y + tabSize.Y) / scale - 2
+    local stemX = (tabPosition.X - parent.AbsolutePosition.X) / scale + 12
+    local startY = (tabPosition.Y - parent.AbsolutePosition.Y + tabSize.Y) / scale - 1
     local endY = startY
     for _, subtab in ipairs(self.SubTabs) do
         if subtab.Button.Visible then
@@ -8840,19 +9195,22 @@ function Tab:_LayoutTree()
             endY = math.max(endY, centerY)
         end
     end
-    self.Stem.Position = UDim2.fromOffset(math.floor(stemX), math.floor(startY))
-    self.Stem.Size = UDim2.fromOffset(1, math.max(0, math.floor(endY - startY)))
+    local stemLeft = math.floor(stemX)
+    local stemTop = math.floor(startY)
+    self.Stem.Position = UDim2.fromOffset(stemLeft, stemTop)
+    self.Stem.Size = UDim2.fromOffset(1, math.max(0, math.floor(endY) - stemTop))
     self.Stem.Visible = self.Stem.Size.Y.Offset > 0
     for _, subtab in ipairs(self.SubTabs) do
         local connector = subtab.Connector
         if connector and subtab.Button.Visible then
             local position = subtab.Button.AbsolutePosition
             local size = subtab.Button.AbsoluteSize
-            local targetX = (position.X - parent.AbsolutePosition.X) / scale + 14
+            local targetX = (position.X - parent.AbsolutePosition.X) / scale + subtab.Pill.Position.X.Offset
             local centerY = (position.Y - parent.AbsolutePosition.Y + size.Y * 0.5) / scale
-            connector.Position = UDim2.fromOffset(math.floor(stemX), math.floor(centerY))
-            connector.Size = UDim2.fromOffset(math.max(3, math.floor(targetX - stemX + 3)), 1)
-            connector.Visible = true
+            local branchRight = math.floor(targetX)
+            connector.Position = UDim2.fromOffset(stemLeft, math.floor(centerY))
+            connector.Size = UDim2.fromOffset(math.max(0, branchRight - stemLeft), 1)
+            connector.Visible = connector.Size.X.Offset > 0
         end
     end
 end
@@ -8885,7 +9243,7 @@ function Tab:SubTab(options)
     local button, border = library.Layout:Button(self.SubBar, options.Name or "Subtab", scope, {Transparent = true, TextSize = 12})
     button.Size = UDim2.fromOffset(library.Layout:Measure(options.Name or "Subtab", 12) + 26, 28)
     button.ZIndex = 2
-    local pill = Util.Create("Frame", {Name = "SelectionPill", BackgroundColor3 = library.Theme:Get("SurfaceHover"), BackgroundTransparency = 0.12, Position = UDim2.fromOffset(14, 2), Size = UDim2.fromOffset(0, 24), Visible = false, ZIndex = 1}, button)
+    local pill = Util.Create("Frame", {Name = "SelectionPill", BackgroundColor3 = library.Theme:Get("SurfaceHover"), BackgroundTransparency = 0.28, Position = UDim2.fromOffset(20, 2), Size = UDim2.fromOffset(0, 24), Visible = false, ZIndex = 1}, button)
     library.Theme:Bind(pill, "SurfaceHover", "BackgroundColor3")
     library.Layout:Round(pill, 8)
     local pillBorder = library.Layout:Stroke(pill, "TextStrong", 0.5)
@@ -9077,7 +9435,7 @@ function Window:_MoveIndicator(instant)
     if sidebar then
         local y = (button.AbsolutePosition.Y - parent.AbsolutePosition.Y) / scale + 1
         local x = (button.AbsolutePosition.X - parent.AbsolutePosition.X) / scale + 2
-        local width = math.min(math.max(24, button.AbsoluteSize.X / scale - 4), self.Library.Layout:Measure(self.ActiveTab.Name, 13) + 28)
+        local width = math.min(math.max(24, button.AbsoluteSize.X / scale - 4), self.Library.Layout:Measure(self.ActiveTab.Name, button.TextSize) + 28)
         local height = math.max(24, button.AbsoluteSize.Y / scale - 4)
         goals = {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(width, height)}
     else
@@ -9244,6 +9602,7 @@ function Window:_LayoutNavigation()
     for index, tab in ipairs(self.Tabs) do
         tab.Button.LayoutOrder = index * 1000
         tab.Button.Text = tab.Name
+        tab.Button.TextSize = sidebar and 12 or 13
         tab.Button.TextXAlignment = sidebar and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
         tab.Button.Size = sidebar and UDim2.new(1, -2, 0, 34) or UDim2.fromOffset(math.max(60, self.Library.Layout:Measure(tab.Name, 13) + 28), 30)
         tab:_LayoutContent()

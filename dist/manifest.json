@@ -1,8 +1,8 @@
 {
   "Version": "2.1.0-rc.3",
-  "GeneratedUTC": "2026-12-09T05:05:52Z",
-  "SourceHash": "f5a734e5a10593ee36fee281fb917e39a08d755576c1f0b34c763a39e8e8ced0",
-  "SourceTreeHash": "6a222c68d0bea37bb07e75dd54d8125dfca9e7e7fafc3906e14bc51cc514c90b",
+  "GeneratedUTC": "2026-12-10T04:26:20Z",
+  "SourceHash": "22b7f54f1e7a3f92f512b1894ad4afb0b1f8b3fa2dcb92bb847c81207adf7a1d",
+  "SourceTreeHash": "bdc45f997874b935190413d561be7ecf7a2b069712aeba0ba5c24be0e447923e",
   "Modules": 20,
   "Local": {
     "Passed": true,
@@ -12,7 +12,7 @@
     "PythonTests": 18,
     "OfflineFixtureFiles": 14,
     "IntegratedCoreFixtures": {
-      "Passed": 128,
+      "Passed": 135,
       "Failed": 0
     },
     "ModelFixture": {
@@ -35,46 +35,67 @@
     "Compiler": "lc.exe --null"
   },
   "Native": {
-    "FinalSourceStatus": "not verified: client 30852 returned no DataModel or console output after tagged preflight and potagent load",
-    "PreviousPreview": {
-      "Commit": "c7369a3a03ae51ee7d3ab2f705507a67bfbd2622",
-      "Samples": 92,
-      "Widgets": 144,
-      "PaletteTokens": 21,
-      "Roots": 1,
-      "OverlapCount": 0,
-      "ContainmentCount": 0,
-      "Errors": 0,
-      "GameplayCalls": false
+    "LiveExecution": {
+      "Status": "executed UI-only component model in Potassium",
+      "ReadinessMarker": "PONCHO_MODEL_READY 92 145 21",
+      "Snapshot": {
+        "Roots": 1,
+        "Windows": 1,
+        "Widgets": 145,
+        "Samples": 92,
+        "PaletteTokens": 21,
+        "OverlapCount": 0,
+        "ContainmentCount": 0,
+        "Errors": 0,
+        "ActivePage": "Catalogue",
+        "Navigation": "Sidebar",
+        "CursorVisible": true,
+        "KeybindRows": 8,
+        "PlayerAvatarPreviewLoaded": true,
+        "ViewportAutoRotate": false,
+        "ViewportDistance": 7.033969737426894,
+        "ReadOnly": true,
+        "GameplayCalls": false
+      }
     },
-    "PhysicalRightShift": "pending real event-path acceptance",
-    "Pixels": "blocked: potagent shot found no RobloxPlayerBeta window; computer-use backend setup failed"
+    "StagedPackage": {
+      "WorkspaceRelativePath": "PonchoDemo-Polish",
+      "FilesMatchLocalArtifacts": true,
+      "Poncho.luau": {
+        "SHA256": "bb70832eb791f070602449a3ea264605e7751e82c1e78985a30b908148fcc0f0",
+        "Bytes": 429969
+      },
+      "Model.luau": {
+        "SHA256": "d82f6a1c0500b330bf70372a5c517916eeb41687e9a678209c9883d7c69bbdb2",
+        "Bytes": 32478
+      }
+    },
+    "PhysicalInput": "pending real-input acceptance",
+    "Pixels": "blocked: screenshot failed: ERROR: no window for process RobloxPlayerBeta"
   },
   "Review": {
     "InitialReviewCommit": "98c5cb2",
     "InitialInlineComments": 66,
     "InitialReconciledLocally": true,
-    "LatestReviewedCommit": "a698af369238344e329f06af4e2a348c296a21dd",
-    "LatestInlineComments": 25,
-    "LatestCommentsFixedLocally": true,
-    "CurrentCodeRabbitReview": "review requested on 678b0be; no new review returned at generation time"
+    "FollowUpReviewHead": "a698af369238344e329f06af4e2a348c296a21dd",
+    "FollowUpInlineComments": 25,
+    "FollowUpFindingsFixed": true,
+    "CurrentPolishReview": "fresh review required for current source generation"
   },
   "Publication": {
     "Repository": "https://github.com/ToiletStarter/Poncho",
     "Branch": "feat/qol-polish",
     "PR": 1,
-    "LastRemoteVerifiedHeadAtGeneration": "678b0becb4b0485d41f95e37bb29f3b5de542b4f",
-    "LastRemoteChecksAtGeneration": "both verify checks succeeded at exact head 678b0becb4b0485d41f95e37bb29f3b5de542b4f",
-    "State": "development candidate; PR open; no release tag"
+    "State": "development candidate; PR open; no merge or release claimed"
   },
   "Artifacts": {
     "dist/Poncho.luau": {
-      "SHA256": "dcf306b82d13bdc410221b4029a166cd88dc937ab96d1abec86e8f2d13307a15",
-      "Bytes": 412695
+      "SHA256": "bb70832eb791f070602449a3ea264605e7751e82c1e78985a30b908148fcc0f0",
+      "Bytes": 429969
     },
     "dist/PonchoContracts.luau": {
-      "SHA256": "cc31c39ef30cdf2418d5aefebc6c59633ae456c12d43d1a10780fe2d6b23cdf6",
-      "Bytes": 661650
+      "SHA256": "119ca44d13f535b3b2442c903483655e7c2195ba471fec3caae5b6ff4522d0c9",
+      "Bytes": 699674
     },
     "examples/Model.luau": {
       "SHA256": "d82f6a1c0500b330bf70372a5c517916eeb41687e9a678209c9883d7c69bbdb2",

@@ -37,7 +37,7 @@ Presets: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, Nord, Rose, 
 | `StrokeStrong` | Strong boundary/selected outline |
 | `Accent` | Primary selection/progress/toggle accent |
 | `AccentSoft` | Soft accent fill/selected child surface |
-| `AccentWarm` | Secondary warm accent |
+| `AccentWarm` | Warm sandy pastel used by timed-hold progress and accent effects |
 | `Rain` | Legacy token; the current intro does not render rain |
 | `Text` | Body copy |
 | `TextStrong` | Heading/primary value |

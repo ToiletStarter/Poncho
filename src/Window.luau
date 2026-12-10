@@ -420,15 +420,16 @@ function Tab:_LayoutContent()
         self.Library.Theme:Bind(subtab.Button, active and "TextStrong" or "TextMuted", "TextColor3")
         self.Library.Theme:Bind(subtab.Button, "SurfaceHover", "BackgroundColor3")
         local padding = subtab.Button:FindFirstChildOfClass("UIPadding")
-        if padding then padding.PaddingLeft = UDim.new(0, sidebar and 24 or 8) end
+        subtab.Button.TextSize = 12
+        if padding then padding.PaddingLeft = UDim.new(0, sidebar and 30 or 8) end
         if sidebar then
             subtab.Button.BackgroundTransparency = 1
             self.Library.Animation:Cancel(subtab.Border, "Transparency")
             subtab.Border.Transparency = 1
             subtab.Pill.Visible = active
-            subtab.Pill.Position = UDim2.fromOffset(14, 2)
-            subtab.Pill.Size = UDim2.fromOffset(self.Library.Layout:Measure("— " .. subtab.Name, 12) + 20, 24)
-            subtab.PillBorder.Transparency = active and 0.5 or 1
+            subtab.Pill.Position = UDim2.fromOffset(20, 2)
+            subtab.Pill.Size = UDim2.fromOffset(self.Library.Layout:Measure(subtab.Name, subtab.Button.TextSize) + 20, 24)
+            subtab.PillBorder.Transparency = active and 0.42 or 1
             local shown = self.Window.ActiveTab == self and not self.Window.Minimized
             if subtab.Button.Parent ~= self.Window.TabScroller then
                 subtab.Button.Parent = self.Window.TabScroller
@@ -436,7 +437,7 @@ function Tab:_LayoutContent()
                 subtab.SidebarShown = false
             end
             subtab.Button.LayoutOrder = self.Button.LayoutOrder + index
-            subtab.Button.Text = "— " .. subtab.Name
+            subtab.Button.Text = subtab.Name
             subtab.Button.TextXAlignment = Enum.TextXAlignment.Left
             local target = UDim2.new(1, -14, 0, 28)
             if shown and not subtab.SidebarShown then
@@ -482,8 +483,8 @@ function Tab:_LayoutTree()
     local parent = self.Window.Sidebar
     local tabPosition = self.Button.AbsolutePosition
     local tabSize = self.Button.AbsoluteSize
-    local stemX = (tabPosition.X - parent.AbsolutePosition.X) / scale + 6
-    local startY = (tabPosition.Y - parent.AbsolutePosition.Y + tabSize.Y) / scale - 2
+    local stemX = (tabPosition.X - parent.AbsolutePosition.X) / scale + 12
+    local startY = (tabPosition.Y - parent.AbsolutePosition.Y + tabSize.Y) / scale - 1
     local endY = startY
     for _, subtab in ipairs(self.SubTabs) do
         if subtab.Button.Visible then
@@ -493,19 +494,22 @@ function Tab:_LayoutTree()
             endY = math.max(endY, centerY)
         end
     end
-    self.Stem.Position = UDim2.fromOffset(math.floor(stemX), math.floor(startY))
-    self.Stem.Size = UDim2.fromOffset(1, math.max(0, math.floor(endY - startY)))
+    local stemLeft = math.floor(stemX)
+    local stemTop = math.floor(startY)
+    self.Stem.Position = UDim2.fromOffset(stemLeft, stemTop)
+    self.Stem.Size = UDim2.fromOffset(1, math.max(0, math.floor(endY) - stemTop))
     self.Stem.Visible = self.Stem.Size.Y.Offset > 0
     for _, subtab in ipairs(self.SubTabs) do
         local connector = subtab.Connector
         if connector and subtab.Button.Visible then
             local position = subtab.Button.AbsolutePosition
             local size = subtab.Button.AbsoluteSize
-            local targetX = (position.X - parent.AbsolutePosition.X) / scale + 14
+            local targetX = (position.X - parent.AbsolutePosition.X) / scale + subtab.Pill.Position.X.Offset
             local centerY = (position.Y - parent.AbsolutePosition.Y + size.Y * 0.5) / scale
-            connector.Position = UDim2.fromOffset(math.floor(stemX), math.floor(centerY))
-            connector.Size = UDim2.fromOffset(math.max(3, math.floor(targetX - stemX + 3)), 1)
-            connector.Visible = true
+            local branchRight = math.floor(targetX)
+            connector.Position = UDim2.fromOffset(stemLeft, math.floor(centerY))
+            connector.Size = UDim2.fromOffset(math.max(0, branchRight - stemLeft), 1)
+            connector.Visible = connector.Size.X.Offset > 0
         end
     end
 end
@@ -538,7 +542,7 @@ function Tab:SubTab(options)
     local button, border = library.Layout:Button(self.SubBar, options.Name or "Subtab", scope, {Transparent = true, TextSize = 12})
     button.Size = UDim2.fromOffset(library.Layout:Measure(options.Name or "Subtab", 12) + 26, 28)
     button.ZIndex = 2
-    local pill = Util.Create("Frame", {Name = "SelectionPill", BackgroundColor3 = library.Theme:Get("SurfaceHover"), BackgroundTransparency = 0.12, Position = UDim2.fromOffset(14, 2), Size = UDim2.fromOffset(0, 24), Visible = false, ZIndex = 1}, button)
+    local pill = Util.Create("Frame", {Name = "SelectionPill", BackgroundColor3 = library.Theme:Get("SurfaceHover"), BackgroundTransparency = 0.28, Position = UDim2.fromOffset(20, 2), Size = UDim2.fromOffset(0, 24), Visible = false, ZIndex = 1}, button)
     library.Theme:Bind(pill, "SurfaceHover", "BackgroundColor3")
     library.Layout:Round(pill, 8)
     local pillBorder = library.Layout:Stroke(pill, "TextStrong", 0.5)
@@ -730,7 +734,7 @@ function Window:_MoveIndicator(instant)
     if sidebar then
         local y = (button.AbsolutePosition.Y - parent.AbsolutePosition.Y) / scale + 1
         local x = (button.AbsolutePosition.X - parent.AbsolutePosition.X) / scale + 2
-        local width = math.min(math.max(24, button.AbsoluteSize.X / scale - 4), self.Library.Layout:Measure(self.ActiveTab.Name, 13) + 28)
+        local width = math.min(math.max(24, button.AbsoluteSize.X / scale - 4), self.Library.Layout:Measure(self.ActiveTab.Name, button.TextSize) + 28)
         local height = math.max(24, button.AbsoluteSize.Y / scale - 4)
         goals = {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(width, height)}
     else
@@ -897,6 +901,7 @@ function Window:_LayoutNavigation()
     for index, tab in ipairs(self.Tabs) do
         tab.Button.LayoutOrder = index * 1000
         tab.Button.Text = tab.Name
+        tab.Button.TextSize = sidebar and 12 or 13
         tab.Button.TextXAlignment = sidebar and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
         tab.Button.Size = sidebar and UDim2.new(1, -2, 0, 34) or UDim2.fromOffset(math.max(60, self.Library.Layout:Measure(tab.Name, 13) + 28), 30)
         tab:_LayoutContent()

@@ -414,23 +414,28 @@ function Widgets.Button(context, options)
     self.Callback = nil
     local button = field(self, "TextButton", options.Text or self.Name)
     local holdDuration = options.HoldDuration ~= nil and math.max(0, Util.Finite(options.HoldDuration, 0)) or nil
-    local wash, glow, halo, caption
+    local wash, glow, halo, caption, washCaption
     if holdDuration ~= nil then
         button.ClipsDescendants = true
-        wash = Util.Create("Frame", {Name = "HoldWash", Active = false, BackgroundColor3 = self.Library.Theme:Get("Accent"), BackgroundTransparency = 0.65, Size = UDim2.fromScale(0, 1), ZIndex = button.ZIndex + 1}, button)
-        self.Library.Theme:Bind(wash, "Accent", "BackgroundColor3")
+        wash = Util.Create("Frame", {Name = "HoldWash", Active = false, BackgroundColor3 = self.Library.Theme:Get("AccentWarm"), BackgroundTransparency = 0.22, ClipsDescendants = true, Size = UDim2.fromScale(0, 1), ZIndex = button.ZIndex + 1}, button)
+        self.Library.Theme:Bind(wash, "AccentWarm", "BackgroundColor3")
         self.Library.Layout:Round(wash)
         Util.Create("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0)})}, wash)
-        glow = Util.Create("Frame", {Name = "HoldGlow", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 24, 1, 0), BackgroundColor3 = self.Library.Theme:Get("White"), BackgroundTransparency = 0.32, Visible = false, ZIndex = button.ZIndex + 1}, button)
+        glow = Util.Create("Frame", {Name = "HoldGlow", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 24, 1, 0), BackgroundColor3 = self.Library.Theme:Get("AccentWarm"), BackgroundTransparency = 0.18, Visible = false, ZIndex = button.ZIndex + 1}, button)
+        self.Library.Theme:Bind(glow, "AccentWarm", "BackgroundColor3")
         Util.Create("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.1), NumberSequenceKeypoint.new(1, 1)})}, glow)
-        halo = Util.Create("UIStroke", {Name = "HoldHalo", Color = self.Library.Theme:Get("White"), Thickness = 1.5, Transparency = 1}, button)
+        halo = Util.Create("UIStroke", {Name = "HoldHalo", Color = self.Library.Theme:Get("AccentWarm"), Thickness = 1.5, Transparency = 1}, button)
+        self.Library.Theme:Bind(halo, "AccentWarm", "Color")
         caption = self.Library.Layout:Text(button, button.Text, {Name = "HoldCaption", Role = "TextStrong", Size = button.TextSize, Weight = Enum.FontWeight.SemiBold, Align = Enum.TextXAlignment.Center, ZIndex = button.ZIndex + 2})
         caption.Size = UDim2.fromScale(1, 1)
+        washCaption = self.Library.Layout:Text(wash, button.Text, {Name = "HoldWashCaption", Role = "Window", Size = button.TextSize, Weight = Enum.FontWeight.SemiBold, Align = Enum.TextXAlignment.Center, ZIndex = button.ZIndex + 3})
+        washCaption.Size = UDim2.fromScale(1, 1)
         button.TextTransparency = 1
         local refresh = self.Refresh
         function self:Refresh(width)
             refresh(self, width)
             self.Library.Theme:Bind(caption, self.Enabled and "TextStrong" or "TextDisabled", "TextColor3")
+            self.Library.Theme:Bind(washCaption, "Window", "TextColor3")
         end
     end
     local singleStamp
@@ -456,6 +461,7 @@ function Widgets.Button(context, options)
         if wash then
             local value = Util.Clamp(progress, 0, 1)
             wash.Size = UDim2.fromScale(value, 1)
+            washCaption.Size = UDim2.new(value > 0 and 1 / value or 1, 0, 1, 0)
             glow.Position = UDim2.fromScale(value, 0.5)
             glow.Visible = value > 0
             halo.Transparency = value > 0 and 0.65 - value * 0.3 or 1
@@ -848,7 +854,7 @@ function Widgets.ColorPicker(context, options)
             local title = self.Library.Layout:Text(content, self.Name, {Role = "TextStrong", Weight = Enum.FontWeight.SemiBold})
             title.Size = UDim2.new(1, 0, 0, 20)
 
-            local preview = Util.Create("Frame", {Name = "ColorPreview", Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 34)}, content)
+            local preview = Util.Create("Frame", {Name = "ColorPreview", Position = UDim2.fromOffset(0, 26), Size = UDim2.fromOffset(84, 34)}, content)
             self.Library.Layout:Round(preview, 6)
             checker(preview, "PreviewAlpha")
             local currentPreview = Util.Create("Frame", {Name = "CurrentPreview", BackgroundColor3 = self:GetColor(), Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), ZIndex = 2}, preview)
@@ -896,19 +902,23 @@ function Widgets.ColorPicker(context, options)
             alphaColor.ZIndex = 2
             alphaGradient.Transparency = NumberSequence.new(1, 0)
 
-            local precise = self.Library.Layout:Button(content, "Precise entry", scope, {Name = "PreciseEntryButton", Align = Enum.TextXAlignment.Left, Padding = 9, TextSize = 12})
-            precise.Position = UDim2.fromOffset(0, 232)
-            precise.Size = UDim2.new(1, 0, 0, 24)
-            local entries = Util.Create("Frame", {Name = "PreciseEntry", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 72), Visible = self.PreciseExpanded == true}, content)
-            local hex = self.Library.Layout:Text(entries, "", {Class = "TextBox", Name = "Hex", Role = "TextStrong", Size = 12})
-            hex.Position = UDim2.fromOffset(0, 0)
-            hex.Size = UDim2.new(0.62, -4, 0, 26)
+            local hexLabel = self.Library.Layout:Text(content, "Hex color", {Name = "HexLabel", Role = "TextMuted", Size = 11})
+            hexLabel.Position = UDim2.fromOffset(92, 26)
+            hexLabel.Size = UDim2.new(1, -92, 0, 10)
+            local hex = self.Library.Layout:Text(content, "", {Class = "TextBox", Name = "Hex", Role = "TextStrong", Size = 12})
+            hex.PlaceholderText = "#RGB or #RRGGBB"
+            hex.Position = UDim2.fromOffset(92, 38)
+            hex.Size = UDim2.new(1, -92, 0, 22)
             hex.BackgroundTransparency = 0
             self.Library.Theme:Bind(hex, "Window", "BackgroundColor3")
             self.Library.Layout:Round(hex, 6)
+            local precise = self.Library.Layout:Button(content, "RGB & alpha controls", scope, {Name = "PreciseEntryButton", Align = Enum.TextXAlignment.Left, Padding = 9, TextSize = 12})
+            precise.Position = UDim2.fromOffset(0, 232)
+            precise.Size = UDim2.new(1, 0, 0, 24)
+            local entries = Util.Create("Frame", {Name = "PreciseEntry", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 264), Size = UDim2.new(1, 0, 0, 72), Visible = self.PreciseExpanded == true}, content)
             local alphaBox = self.Library.Layout:Text(entries, "", {Class = "TextBox", Name = "AlphaValue", Role = "TextStrong", Size = 12, Align = Enum.TextXAlignment.Center})
-            alphaBox.Position = UDim2.new(0.62, 4, 0, 0)
-            alphaBox.Size = UDim2.new(0.38, -4, 0, 26)
+            alphaBox.Position = UDim2.fromOffset(0, 0)
+            alphaBox.Size = UDim2.new(1, 0, 0, 26)
             alphaBox.BackgroundTransparency = 0
             self.Library.Theme:Bind(alphaBox, "Window", "BackgroundColor3")
             self.Library.Layout:Round(alphaBox, 6)
@@ -922,7 +932,7 @@ function Widgets.ColorPicker(context, options)
                 self.Library.Layout:Round(box, 6)
                 channels[name] = box
             end
-            local status = self.Library.Layout:Text(content, "Drag the wheel • values save live", {Name = "PickerStatus", Role = "TextMuted", Size = 11})
+            local status = self.Library.Layout:Text(content, "Hex saves on focus loss • drag the wheel for hue", {Name = "PickerStatus", Role = "TextMuted", Size = 11})
             status.Position = UDim2.fromOffset(0, 264)
             status.Size = UDim2.new(1, 0, 0, 16)
 
@@ -930,7 +940,7 @@ function Widgets.ColorPicker(context, options)
                 entries.Visible = self.PreciseExpanded == true
                 status.Visible = true
                 status.Position = UDim2.fromOffset(0, entries.Visible and 340 or 264)
-                precise.Text = entries.Visible and "Hide precise entry" or "Precise entry"
+                precise.Text = entries.Visible and "Hide RGB & alpha controls" or "RGB & alpha controls"
                 popup:Resize(Vector2.new(272, entries.Visible and 376 or 304))
             end
 
@@ -946,7 +956,7 @@ function Widgets.ColorPicker(context, options)
                 alphaMarker.Position = UDim2.new(self.Value.A, 0, 0.5, 0)
                 currentPreview.BackgroundColor3 = self:GetColor()
                 currentPreview.BackgroundTransparency = 1 - self.Value.A
-                previewValue.Text = Util.ColorToHex(self:GetColor()) .. "  " .. tostring(math.floor(self.Value.A * 100 + 0.5)) .. "%"
+                previewValue.Text = tostring(math.floor(self.Value.A * 100 + 0.5)) .. "%"
                 hex.Text = Util.ColorToHex(self:GetColor())
                 alphaBox.Text = tostring(math.floor(self.Value.A * 100 + 0.5)) .. "%"
                 for name, box in pairs(channels) do box.Text = tostring(math.floor(self.Value[name] * 255 + 0.5)) end
@@ -990,7 +1000,7 @@ function Widgets.ColorPicker(context, options)
                 local color = Util.ColorFromHex(hex.Text)
                 if color then
                     self:Set({R = color.R, G = color.G, B = color.B, A = self.Value.A})
-                    status.Text = "Drag the wheel • values save live"
+                    status.Text = "Hex saved • drag the wheel for hue"
                 else
                     status.Text = "Enter #RGB or #RRGGBB"
                 end

@@ -32,7 +32,7 @@ Core exposes extras through small wrappers so callers do not need to require `Ex
 
 | Core wrapper | Handle role | Useful handle methods |
 | --- | --- | --- |
-| `SetCursor(options)` | Custom cursor over eligible Poncho-owned UI. Calling it again replaces the previous cursor; `SetCursor(false)` removes it. | `Update(point)`, `SetVisible(boolean)`, `Destroy()` |
+| `SetCursor(options)` | Custom cursor across the screen while the library is visible. Calling it again replaces the previous cursor; `SetCursor(false)` removes it. | `Update(point)`, `SetVisible(boolean)`, `Destroy()` |
 | `CreateWatermark(options)` | Positionable text watermark. | `SetText`, `SetBrand`, `SetVersion`, `SetPosition`, `SetVisible`, `Refresh`, `Destroy` |
 | `CreateKeybindList(options)` | Live list of eligible Poncho toggle/keybind widgets. | `Snapshot`, `Refresh`, `SetVisible`, `Destroy` |
 | `CreateDevTools(tab, options)` | A Poncho tab/subtab section for bounded diagnostics and owned-UI inspection. | `Refresh`, `SetInspect`, `Destroy` |
@@ -42,11 +42,11 @@ Core exposes extras through small wrappers so callers do not need to require `Ex
 
 ### Cursor ownership and restoration
 
-The cursor considers only targets inside the Poncho-owned layer. When it is visible over eligible owned UI, it records the prior `UserInputService.MouseIconEnabled` value before disabling the native icon. It restores that recorded value when the cursor leaves owned UI, the library hides, focus is released, the extra is disabled, or the handle is destroyed. It does not claim ownership of the system cursor outside Poncho UI.
+The cursor overlay follows the pointer across the screen whenever the library is visible, not only while hovering a Poncho control. It captures the prior `UserInputService.MouseIconEnabled` value before hiding the native icon, then restores that exact value when the library hides, focus is released, the extra is disabled, or the handle/library is destroyed. Focus regain resumes the custom cursor only if the library and cursor are still enabled.
 
 ### Keybind-list state is live state
 
-The keybind list includes enabled Toggle or Keybind widgets that have a binding or `Always` mode. Each rendered row is derived from the widget's current name, parsed/displayed binding, mode, and active flag. `Snapshot()` reports those same rows; it is not a registry of every keyboard event or a claim that an inactive toggle is active.
+The keybind list includes enabled Toggle or Keybind widgets that have a binding or `Always` mode. Each rendered row shows the live widget name, parsed/displayed key or chord, mode, and active ON/OFF state. `Snapshot()` reports those same rows; it is not a registry of every keyboard event or a claim that an inactive toggle is active.
 
 ### Images and audio accept local assets, not remote media
 
@@ -58,7 +58,7 @@ Direct HTTP(S) media URLs are unsupported. Audio also rejects YouTube links and 
 
 A viewport source must be an explicit Player Character, `Model`, or `BasePart`. The extra creates its own `WorldModel` and `Camera` under its `ViewportFrame`, then loads a clone or a manual visual copy. Scripts are removed; copied parts are anchored and have collision, touch, and query disabled. The wrapper enforces a bounded descendant budget.
 
-The source object is not reparented or mutated. `SetCamera` writes only the preview camera, not a world/game camera. Orbit support is scoped to the preview and its owned clone/camera. Unsupported source types and over-budget sources return a failure rather than a partial world mutation.
+The source object is not reparented or mutated. `SetCamera` writes only the preview camera, not a world/game camera. Orbit support is scoped to the preview and its owned clone/camera. The default viewport is manually draggable (mouse/touch drag) with wheel zoom and bounding-fit framing; it does not auto-spin unless `AutoRotate = true` is explicitly requested. Unsupported source types and over-budget sources return a failure rather than a partial world mutation.
 
 ### Loader progress is caller-supplied presentation
 

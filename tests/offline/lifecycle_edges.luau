@@ -1,6 +1,9 @@
 local FS = require("@lune/fs")
 local Luau = require("@lune/luau")
 local Task = require("@lune/task")
+local Roblox = require("@lune/roblox")
+local Enum = Roblox.Enum
+local Vector3 = Roblox.Vector3
 local Mock = require("./mock_ui")
 
 local environment, warnings, _, heartbeat = Mock.environment()
@@ -301,6 +304,40 @@ test("tween records snapshot mutable goals before sequence replacement", functio
         assert(callbacks == 0 and owned.Cancelled and owned.Done, "replacement did not match mutable sequence goals")
         local captured = tweenService.Created[1].Goals
         assert(captured ~= goals and captured.Value == 10 and captured.Rotation == nil, "native tween retained the caller goals table")
+    end)
+end)
+
+test("viewport manual orbit dispatches drag and zoom then releases on focus loss and detach", function()
+    withTweenFixture(function(animation, _, root)
+        local viewport = Mock.instance("ViewportFrame")
+        viewport.Parent = root
+        local camera = Mock.instance("Camera")
+        camera.Parent = viewport
+        viewport.CurrentCamera = camera
+        local orbit = animation:OrbitViewport(viewport, nil, {Camera = camera, CloneModel = false, Distance = 4, MinDistance = 2, MaxDistance = 8})
+        local before = camera.CFrame
+        local press = Mock.input(Enum.UserInputType.MouseButton1, Vector3.new(100, 100, 0))
+        local move = Mock.input(Enum.UserInputType.MouseMovement, Vector3.new(148, 124, 0))
+        assert(type(press) == "table" and press.UserInputType == Enum.UserInputType.MouseButton1, "press fixture did not expose its native input kind")
+        assert(#viewport.InputBegan.Listeners > 0, "orbit did not connect viewport input")
+        viewport.InputBegan:Fire(press, false)
+        environment.game:GetService("UserInputService").InputChanged:Fire(move, false)
+        assert(camera.CFrame ~= before, "manual orbit ignored viewport pointer drag")
+        local distance = orbit.Distance
+        local wheel = Mock.input(Enum.UserInputType.MouseWheel, Vector3.new(0, 0, 1))
+        viewport.InputChanged:Fire(wheel, false)
+        assert(orbit.Distance < distance, "manual orbit ignored viewport wheel zoom")
+        local release = Mock.input(Enum.UserInputType.MouseButton1, Vector3.new(148, 124, 0))
+        environment.game:GetService("UserInputService").InputEnded:Fire(release, false)
+        local settled = camera.CFrame
+        local nextPress = Mock.input(Enum.UserInputType.MouseButton1, Vector3.new(20, 20, 0))
+        viewport.InputBegan:Fire(nextPress, false)
+        environment.game:GetService("UserInputService").WindowFocusReleased:Fire()
+        local nextMove = Mock.input(Enum.UserInputType.MouseMovement, Vector3.new(60, 20, 0))
+        environment.game:GetService("UserInputService").InputChanged:Fire(nextMove, false)
+        assert(camera.CFrame == settled, "focus loss left the viewport drag active")
+        viewport.Parent = nil
+        assert(orbit.Stopped and animation:Snapshot().Connections == 0, "detached viewport retained its input connections")
     end)
 end)
 

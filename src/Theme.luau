@@ -6,13 +6,13 @@ Theme.__index = Theme
 
 local defaults = {
     Window = "#0D0D10", Surface = "#141417", SurfaceRaised = "#202024", SurfaceHover = "#2B2B31",
-    Stroke = "#44444B", StrokeStrong = "#72727C", Accent = "#F2F2F5", AccentSoft = "#34343B", AccentWarm = "#E6E6EB",
+    Stroke = "#44444B", StrokeStrong = "#72727C", Accent = "#F2F2F5", AccentSoft = "#34343B", AccentWarm = "#F2DFC0",
     Rain = "#D8D8E1", Text = "#D2D2DB", TextStrong = "#F8F8FB", TextMuted = "#9898A6", TextDisabled = "#60606A",
     Success = "#A5D6B6", Warning = "#FFD166", Error = "#FF5C5C", Info = "#E6E6EB", Black = "#000000", White = "#FFFFFF", Transparent = "#FFFFFF",
 }
 
 Theme.Presets = {
-    Poncho = {Window = "#101010", Surface = "#181818", SurfaceRaised = "#262626", SurfaceHover = "#323232", Stroke = "#454545", StrokeStrong = "#787878", Accent = "#F4F4F4", AccentSoft = "#353535", AccentWarm = "#E6E6E6", Rain = "#DADADA", Text = "#D4D4D4", TextStrong = "#F8F8F8", TextMuted = "#A0A0A0", TextDisabled = "#686868", Info = "#8FB9E8"},
+    Poncho = {Window = "#101010", Surface = "#181818", SurfaceRaised = "#262626", SurfaceHover = "#323232", Stroke = "#454545", StrokeStrong = "#787878", Accent = "#F4F4F4", AccentSoft = "#353535", AccentWarm = "#F2DFC0", Rain = "#DADADA", Text = "#D4D4D4", TextStrong = "#F8F8F8", TextMuted = "#A0A0A0", TextDisabled = "#686868", Info = "#8FB9E8"},
     Mono = {},
     Graphite = {Window = "#111214", Surface = "#191B1E", SurfaceRaised = "#222429", SurfaceHover = "#2C2F35", Stroke = "#3C3F45", StrokeStrong = "#626873", Accent = "#ECEEF2", AccentSoft = "#30343B", Text = "#D1D5DC", TextStrong = "#F4F6F8", TextMuted = "#A0A6B0", TextDisabled = "#6D737E"},
     Slate = {Window = "#101318", Surface = "#191E26", SurfaceRaised = "#232A35", SurfaceHover = "#2D3745", Stroke = "#3D4858", StrokeStrong = "#63748D", Accent = "#8FB9E8", AccentSoft = "#293C52", Text = "#D1D8E2", TextStrong = "#F2F5FA", TextMuted = "#A2ADBD"},

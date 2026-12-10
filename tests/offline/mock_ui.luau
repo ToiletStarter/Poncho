@@ -4,7 +4,7 @@ local Task = require("@lune/task")
 local Mock = {}
 local nodes = setmetatable({}, {__mode = "k"})
 local nativeNodes = setmetatable({}, {__mode = "k"})
-local events = {InputBegan = true, InputEnded = true, InputChanged = true, Activated = true, MouseEnter = true, MouseLeave = true, MouseButton1Click = true, MouseButton2Click = true, MouseButton1Down = true, MouseButton1Up = true, Focused = true, FocusLost = true, SelectionGained = true, SelectionLost = true, Destroying = true, DescendantAdded = true}
+local events = {InputBegan = true, InputEnded = true, InputChanged = true, Activated = true, MouseEnter = true, MouseLeave = true, MouseButton1Click = true, MouseButton2Click = true, MouseButton1Down = true, MouseButton1Up = true, Focused = true, FocusLost = true, SelectionGained = true, SelectionLost = true, Destroying = true, DescendantAdded = true, AncestryChanged = true}
 
 function Mock.signal()
     local signal = {Listeners = {}}
@@ -124,6 +124,8 @@ local function wrap(native)
         end,
         __newindex = function(self, key, value)
             if key == "Parent" then
+                local changed = {self}
+                for _, descendant in ipairs(self:GetDescendants()) do changed[#changed + 1] = descendant end
                 if data.Parent then local list = nodes[data.Parent].Children; local index = table.find(list, self); if index then table.remove(list, index) end end
                 data.Parent = value
                 if value then nodes[value].Children[#nodes[value].Children + 1] = self end
@@ -139,6 +141,11 @@ local function wrap(native)
                         if signal then for _, descendant in ipairs(added) do signal:Fire(descendant) end end
                         ancestor = ancestorData.Parent
                     end
+                end
+                for _, instance in ipairs(changed) do
+                    local instanceData = nodes[instance]
+                    local signal = instanceData.Events.AncestryChanged
+                    if signal then signal:Fire(instance, instanceData.Parent) end
                 end
             else
                 native[key] = nodes[value] and nodes[value].Native or value

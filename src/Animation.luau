@@ -984,6 +984,7 @@ function Animation:OrbitViewport(viewport, model, options)
     if self._destroyed or not isAlive(viewport) then
         return nil
     end
+    local animation = self
     local previous = self._orbitByViewport[viewport]
     if previous then
         disconnect(previous)
@@ -992,58 +993,128 @@ function Animation:OrbitViewport(viewport, model, options)
     pcall(function()
         priorCamera = viewport.CurrentCamera
     end)
-    local camera = Instance.new("Camera")
-    camera.Parent = viewport
+    local camera = options.Camera
+    local createdCamera = not isAlive(camera)
+    if createdCamera then
+        camera = Instance.new("Camera")
+        camera.Parent = viewport
+    end
     pcall(function()
         viewport.CurrentCamera = camera
     end)
     local subject = model
     local createdModel = false
-    if model then
-        local parent
-        pcall(function()
-            parent = model.Parent
+    if model and options.CloneModel ~= false and not isDescendantOrSelf(model, viewport) then
+        local hasArchivable, originalArchivable = pcall(function()
+            return model.Archivable
         end)
-        if parent ~= viewport then
-            local hasArchivable, originalArchivable = pcall(function()
-                return model.Archivable
+        if hasArchivable then
+            pcall(function()
+                model.Archivable = true
             end)
-            if hasArchivable then
-                pcall(function()
-                    model.Archivable = true
-                end)
-            end
-            local cloned, clone = pcall(function()
-                return model:Clone()
+        end
+        local cloned, clone = pcall(function()
+            return model:Clone()
+        end)
+        if hasArchivable then
+            pcall(function()
+                model.Archivable = originalArchivable
             end)
-            if hasArchivable then
-                pcall(function()
-                    model.Archivable = originalArchivable
-                end)
-            end
-            if cloned and clone then
-                subject = clone
-                createdModel = true
-                pcall(function()
-                    subject.Parent = viewport
-                end)
-            else
-                subject = nil
-            end
+        end
+        if cloned and clone then
+            subject = clone
+            createdModel = true
+            pcall(function()
+                subject.Parent = viewport
+            end)
+        else
+            subject = nil
         end
     end
-    local center = options.Center
-    if valueType(center) ~= "Vector3" then
-        center = Vector3.new(0, 0, 0)
+    local center = valueType(options.Center) == "Vector3" and options.Center or Vector3.new(0, 0, 0)
+    local distance = tonumber(options.Distance or options.Radius) or 4
+    if not finite(distance) then distance = 4 end
+    local minimum = tonumber(options.MinDistance) or math.max(0.5, distance * 0.35)
+    if not finite(minimum) then minimum = 0.5 end
+    minimum = math.max(0.1, minimum)
+    local maximum = tonumber(options.MaxDistance) or math.max(12, distance * 3)
+    if not finite(maximum) then maximum = math.max(12, distance * 3) end
+    maximum = math.max(minimum, maximum)
+    distance = clamp(distance, minimum, maximum)
+    local yawRadians = tonumber(options.YawRadians)
+    local yaw = yawRadians and finite(yawRadians) and yawRadians or math.rad(tonumber(options.Yaw or options.Angle) or 45)
+    local minimumPitch = math.rad(tonumber(options.MinPitch) or -55)
+    local maximumPitch = math.rad(tonumber(options.MaxPitch) or 70)
+    if minimumPitch > maximumPitch then minimumPitch, maximumPitch = maximumPitch, minimumPitch end
+    local pitchRadians = tonumber(options.PitchRadians)
+    local pitch
+    if pitchRadians and finite(pitchRadians) then
+        pitch = clamp(pitchRadians, minimumPitch, maximumPitch)
+    else
+        local pitchDegrees = tonumber(options.Pitch)
+        if pitchDegrees == nil then
+            local height = tonumber(options.Height)
+            pitchDegrees = height and math.deg(math.atan(height / math.max(distance, 0.001))) or 8
+        end
+        pitch = clamp(math.rad(pitchDegrees), minimumPitch, maximumPitch)
     end
-    local radius = tonumber(options.Radius) or 6
-    local speed = tonumber(options.Speed) or 0.8
-    local height = tonumber(options.Height) or 1.5
-    local angle = tonumber(options.Angle) or 0
-    local ticker
-    local result = {Camera = camera, Model = subject, Connection = nil}
-    self:_trackMotion({viewport, subject}, function()
-        disconnect(ticker)
+    local dragSensitivity = tonumber(options.DragSensitivity) or 0.012
+    if not finite(dragSensitivity) then dragSensitivity = 0.012 end
+    local zoomSensitivity = tonumber(options.ZoomSensitivity) or math.max(0.25, distance * 0.12)
+    if not finite(zoomSensitivity) then zoomSensitivity = 0.25 end
+    local result = {
+        Camera = camera,
+        Model = subject,
+        Connection = nil,
+        Center = center,
+        Distance = distance,
+        MinDistance = minimum,
+        MaxDistance = maximum,
+        Yaw = yaw,
+        Pitch = pitch,
+        DragSensitivity = dragSensitivity,
+        ZoomSensitivity = zoomSensitivity,
+        AutoRotate = false,
+        DragInput = nil,
+        DragTouch = false,
+        LastPointer = nil,
+        _Ticker = nil,
+        CameraOverride = valueType(options.CameraCFrame) == "CFrame" and options.CameraCFrame or nil,
+        Stopped = false,
+    }
+    local input = self.Input or self:_service("UserInputService")
+    self.Input = input
+    local began
+    local changed
+    local ended
+    local focusReleased
+    local viewportChanged
+    local parentChanged
+    local destroying
+    local cameraParentChanged
+    local cameraDestroying
+    local viewportAncestry
+    local cameraAncestry
+    local targets = {viewport, camera}
+    if subject then targets[#targets + 1] = subject end
+    self:_trackMotion(targets, function()
+        disconnect(result._Ticker)
+        disconnect(began)
+        disconnect(changed)
+        disconnect(ended)
+        disconnect(focusReleased)
+        disconnect(viewportChanged)
+        disconnect(parentChanged)
+        disconnect(destroying)
+        disconnect(cameraParentChanged)
+        disconnect(cameraDestroying)
+        disconnect(viewportAncestry)
+        disconnect(cameraAncestry)
+        result._Ticker = nil
+        result.Connection = nil
+        result.DragInput = nil
+        result.LastPointer = nil
+        result.Stopped = true
         if self._orbitByViewport[viewport] == result then
             self._orbitByViewport[viewport] = nil
         end
@@ -1058,42 +1129,221 @@ function Animation:OrbitViewport(viewport, model, options)
                 end)
             end
         end
-        pcall(function()
-            camera:Destroy()
-        end)
+        if createdCamera then
+            pcall(function()
+                camera:Destroy()
+            end)
+        end
         if createdModel and subject then
             pcall(function()
                 subject:Destroy()
             end)
         end
     end, result, {CFrame = true})
+    local function pointerPosition(event)
+        local ok, position = pcall(function()
+            return event.Position
+        end)
+        local kind = ok and valueType(position) or nil
+        if kind == "Vector3" then
+            return Vector2.new(position.X, position.Y), position.Z
+        end
+        if kind == "Vector2" then
+            return position, nil
+        end
+        return nil, nil
+    end
+    local function matches(event, inputType)
+        local ok, value = pcall(function()
+            return event.UserInputType
+        end)
+        return ok and value == inputType
+    end
+    function result:Refresh()
+        if self.Stopped then return false, "orbit is stopped" end
+        if not isAlive(camera) then
+            self:Disconnect()
+            return false
+        end
+        local target = self.CameraOverride
+        if valueType(target) == "CFrame" then
+            local ok = pcall(function()
+                camera.CFrame = target
+            end)
+            return ok
+        end
+        local horizontal = math.cos(self.Pitch) * self.Distance
+        local position = self.Center + Vector3.new(math.cos(self.Yaw) * horizontal, math.sin(self.Pitch) * self.Distance, math.sin(self.Yaw) * horizontal)
+        local ok = pcall(function()
+            camera.CFrame = CFrame.new(position, self.Center)
+        end)
+        return ok
+    end
+    function result:SetCenter(value)
+        if self.Stopped then return false, "orbit is stopped" end
+        if valueType(value) ~= "Vector3" then return false, "orbit center must be a Vector3" end
+        self.CameraOverride = nil
+        self.Center = value
+        return self:Refresh()
+    end
+    function result:SetDistance(value)
+        if self.Stopped then return false, "orbit is stopped" end
+        value = tonumber(value)
+        if not value or not finite(value) then return false, "orbit distance must be finite" end
+        self.CameraOverride = nil
+        self.Distance = clamp(value, self.MinDistance, self.MaxDistance)
+        return self:Refresh()
+    end
+    function result:Drag(delta)
+        if self.Stopped then return false, "orbit is stopped" end
+        if valueType(delta) ~= "Vector2" then return false, "orbit drag must be a Vector2" end
+        self.CameraOverride = nil
+        self.Yaw -= delta.X * self.DragSensitivity
+        self.Pitch = clamp(self.Pitch - delta.Y * self.DragSensitivity, minimumPitch, maximumPitch)
+        return self:Refresh()
+    end
+    function result:Zoom(delta)
+        if self.Stopped then return false, "orbit is stopped" end
+        delta = tonumber(delta)
+        if not delta or not finite(delta) then return false, "orbit zoom must be finite" end
+        return self:SetDistance(self.Distance - delta * self.ZoomSensitivity)
+    end
+    local function stopTicker()
+        disconnect(result._Ticker)
+        result._Ticker = nil
+        result.Connection = nil
+    end
+    function result:SetAutoRotate(enabled)
+        if self.Stopped then return false, "orbit is stopped" end
+        self.AutoRotate = enabled == true
+        stopTicker()
+        if self.AutoRotate then self.CameraOverride = nil end
+        if not self.AutoRotate or animation._destroyed or animation:_disabled() then return true end
+        local speed = tonumber(options.Speed) or 0.8
+        if not finite(speed) then speed = 0.8 end
+        result._Ticker = animation:_every(function(delta)
+            if animation._destroyed or not isAlive(viewport) then
+                result:Disconnect()
+                return
+            end
+            result.Yaw += (tonumber(delta) or 0) * speed * animation:_speed()
+            result:Refresh()
+        end, result)
+        result.Connection = result._Ticker
+        return true
+    end
+    began = viewport.InputBegan and viewport.InputBegan:Connect(function(event)
+        if matches(event, Enum.UserInputType.MouseButton1) or matches(event, Enum.UserInputType.Touch) then
+            local point = pointerPosition(event)
+            if point then
+                result.DragInput = event
+                result.DragTouch = matches(event, Enum.UserInputType.Touch)
+                result.LastPointer = point
+            end
+        end
+    end)
+    if input then
+        changed = input.InputChanged and input.InputChanged:Connect(function(event)
+            if not result.DragInput then return end
+            local accepted = result.DragTouch and event == result.DragInput or (not result.DragTouch and matches(event, Enum.UserInputType.MouseMovement))
+            if not accepted then return end
+            local point = pointerPosition(event)
+            if point and result.LastPointer then
+                result:Drag(point - result.LastPointer)
+                result.LastPointer = point
+            end
+        end)
+        ended = input.InputEnded and input.InputEnded:Connect(function(event)
+            if not result.DragInput then return end
+            if (result.DragTouch and event == result.DragInput) or (not result.DragTouch and matches(event, Enum.UserInputType.MouseButton1)) then
+                result.DragInput = nil
+                result.LastPointer = nil
+            end
+        end)
+        focusReleased = input.WindowFocusReleased and input.WindowFocusReleased:Connect(function()
+            result.DragInput = nil
+            result.DragTouch = false
+            result.LastPointer = nil
+        end)
+    end
+    viewportChanged = viewport.InputChanged and viewport.InputChanged:Connect(function(event)
+        if matches(event, Enum.UserInputType.MouseWheel) then
+            local _, delta = pointerPosition(event)
+            if delta then result:Zoom(delta) end
+        end
+    end)
+    local parentSignal
+    pcall(function()
+        parentSignal = viewport:GetPropertyChangedSignal("Parent")
+    end)
+    if parentSignal and type(parentSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return parentSignal:Connect(function()
+                if not isAlive(viewport) then result:Disconnect() end
+            end)
+        end)
+        if ok then parentChanged = connection end
+    end
+    local destroyingSignal
+    pcall(function()
+        destroyingSignal = viewport.Destroying
+    end)
+    if destroyingSignal and type(destroyingSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return destroyingSignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then destroying = connection end
+    end
+    local cameraParentSignal
+    pcall(function()
+        cameraParentSignal = camera:GetPropertyChangedSignal("Parent")
+    end)
+    if cameraParentSignal and type(cameraParentSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return cameraParentSignal:Connect(function()
+                if not isAlive(camera) then result:Disconnect() end
+            end)
+        end)
+        if ok then cameraParentChanged = connection end
+    end
+    local cameraDestroyingSignal
+    pcall(function()
+        cameraDestroyingSignal = camera.Destroying
+    end)
+    if cameraDestroyingSignal and type(cameraDestroyingSignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return cameraDestroyingSignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then cameraDestroying = connection end
+    end
+    local viewportAncestrySignal
+    pcall(function()
+        viewportAncestrySignal = viewport.AncestryChanged
+    end)
+    if viewportAncestrySignal and type(viewportAncestrySignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return viewportAncestrySignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then viewportAncestry = connection end
+    end
+    local cameraAncestrySignal
+    pcall(function()
+        cameraAncestrySignal = camera.AncestryChanged
+    end)
+    if cameraAncestrySignal and type(cameraAncestrySignal.Connect) == "function" then
+        local ok, connection = pcall(function()
+            return cameraAncestrySignal:Connect(function() result:Disconnect() end)
+        end)
+        if ok then cameraAncestry = connection end
+    end
     function result:Stop()
         return self:Disconnect()
     end
     result.Destroy = result.Stop
     result.Cancel = result.Stop
     self._orbitByViewport[viewport] = result
-    local function update(delta)
-        if self._destroyed or not isAlive(viewport) then
-            result:Disconnect()
-            return
-        end
-        angle += (tonumber(delta) or 0) * speed * self:_speed()
-        local position = Vector3.new(center.X + math.cos(angle) * radius, center.Y + height, center.Z + math.sin(angle) * radius)
-        pcall(function()
-            camera.CFrame = CFrame.new(position, center)
-        end)
-    end
-    if self:_disabled() then
-        update(0)
-        result.Connection = {Disconnect = function() end, Cancel = function() end, Destroy = function() end}
-        return result
-    end
-    ticker = self:_every(update, result)
-    if not ticker then
-        ticker = {Disconnect = function() end, Cancel = function() end, Destroy = function() end}
-    end
-    result.Connection = ticker
+    result:Refresh()
+    result:SetAutoRotate(options.AutoRotate == true)
     return result
 end
 

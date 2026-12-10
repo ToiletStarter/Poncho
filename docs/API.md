@@ -105,7 +105,7 @@ Use `Multi = true` (alias `MultiSelect`) for a list of selected values; every va
 
 `section:ColorPicker({Name, Flag, Default, ...})`
 
-Accepts Roblox `Color3`, `#RGB`/`#RRGGBB`, or normalized `{R, G, B, A}` channel tables (alpha defaults to 1). The standard UI is the radial HSV wheel with saturation/value/alpha adjustment; precise numeric/hex entry is optional. `GetColor()` returns Roblox `Color3`; `Get()` returns the normalized RGBA record. `SetHSV(hue, saturation, value, alpha?, silent?)` and `SetWheelPoint(screenPoint, silent?)` are available for programmatic picker control; the wheel-point method requires the popup to be open.
+Accepts Roblox `Color3`, `#RGB`/`#RRGGBB`, or normalized `{R, G, B, A}` channel tables (alpha defaults to 1). The standard UI is the radial HSV wheel with saturation/value/alpha adjustment and a visible hex field; the RGB channel and alpha editors are expandable. `GetColor()` returns Roblox `Color3`; `Get()` returns the normalized RGBA record. `SetHSV(hue, saturation, value, alpha?, silent?)` and `SetWheelPoint(screenPoint, silent?)` are available for programmatic picker control; the wheel-point method requires the popup to be open.
 
 ### Keybind
 
@@ -156,7 +156,7 @@ Appearance presets: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, N
 - `RegisterWidget(name, constructor)` enables a custom factory. `section:Widget(name, options)` constructs it; return a handle with `Root`, `Refresh(width)`, and `Destroy()`. Construction failure rolls back the failed widget's owned resources.
 - `RegisterContextAction(name, callback, {AppliesTo = predicate})` returns an idempotent unregister handle.
 - `Capabilities()`, `Snapshot()`, and `Layout:Snapshot()` provide bounded diagnostics. They do not include executor environment dumps or private network identity.
-- Motion APIs: `Animate(target, goals, duration, options)`, `Sequence(steps)`, `Spring(target, property, value, options)`, `Parallax(target, options)`, and `Orbit(viewport, model, options)`. Returned handles expose cancellation/stop cleanup; do not write competing direct-motion loops on top.
+- Motion APIs: `Animate(target, goals, duration, options)`, `Sequence(steps)`, `Spring(target, property, value, options)`, `Parallax(target, options)`, and `Orbit(viewport, model, options)`. Viewport orbit is manual by default (pointer drag and wheel zoom); continuous rotation requires `AutoRotate = true`. Returned handles expose cancellation/stop cleanup; do not write competing direct-motion loops on top.
 - Extras: `SetCursor`, `CreateWatermark`, `CreateKeybindList`, `CreateDevTools`, `CreateImage`, `CreateAudio`, `CreateViewport`; see [COMPONENTS.md](COMPONENTS.md) for ownership, import limits and exact methods.
 
 ## Not part of this API

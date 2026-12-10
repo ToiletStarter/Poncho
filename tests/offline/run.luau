@@ -33,8 +33,19 @@ local Input = loadModule("Input")
 local Signal = loadModule("Signal")
 local Window = loadModule("Window")
 local Widgets = loadModule("Widgets")
+local Extras = loadModule("Extras")
 local V2, V3, U2, Enum = Roblox.Vector2, Roblox.Vector3, Roblox.UDim2, Roblox.Enum
 local passed, failed = 0, 0
+
+local function keyboard(code)
+    local values = {UserInputType = Enum.UserInputType.Keyboard, UserInputState = Enum.UserInputState.Begin, KeyCode = code, Position = V3.new(0, 0, 0), Delta = V3.new(0, 0, 0)}
+    local input = setmetatable({}, {__index = function(_, key)
+        if values[key] == nil then error(tostring(key) .. " is not a valid keyboard InputObject member", 2) end
+        return values[key]
+    end})
+    strictInputs[input] = true
+    return input
+end
 
 local function test(name, callback)
     table.clear(warnings)
@@ -83,7 +94,7 @@ local function makeLibrary()
         builder(content, scope, record)
         return record
     end
-    library.Animation = {Cancel = function() end, CancelTree = function() end, Tween = function(_, target, _, goals) for key, value in pairs(goals) do target[key] = value end end}
+    library.Animation = {Cancel = function() end, CancelTree = function() end, Tween = function(_, target, _, goals) for key, value in pairs(goals) do target[key] = value end end, Spring = function(_, target, property, goal) target[property] = goal end}
     function library:_RegisterWidget(widget) self.Widgets[#self.Widgets + 1] = widget end
     function library:_UnregisterWidget(widget) Util.Remove(self.Widgets, widget) end
     function library:_SetFlag() end
@@ -122,6 +133,48 @@ test("strict native-like input does not require invented pointer properties", fu
     assert(token.Drag.Active)
     token:Cancel()
     library:Destroy()
+end)
+
+test("keybind overlay follows dispatcher state and excludes unbound controls", function()
+    local library, context = makeLibrary()
+    local toggle = Widgets.Toggle(context, {Name = "Toggle action", Default = false, Keybind = Enum.KeyCode.G, Mode = "Toggle"})
+    Widgets.Keybind(context, {Name = "Always action", Default = Enum.KeyCode.H, Mode = "Always"})
+    Widgets.Keybind(context, {Name = "Unbound action", Default = "None", Mode = "Toggle"})
+    local overlay = Extras.KeybindList(library, {})
+    local rows = overlay:Snapshot()
+    assert(#rows == 2, "overlay included an unbound action")
+    service.InputBegan:Fire(keyboard(Enum.KeyCode.G), false)
+    overlay:Refresh(false)
+    local byName = {}
+    for _, row in ipairs(overlay:Snapshot()) do byName[row.Name] = row end
+    assert(toggle:Get() == true and byName["Toggle action"].Active == true, "overlay did not reflect dispatcher toggle state")
+    assert(byName["Toggle action"].Key == "G" and byName["Toggle action"].Mode == "Toggle")
+    assert(byName["Always action"].Key == "H" and byName["Always action"].Mode == "Always" and byName["Always action"].Active)
+    local toggleRow = overlay.Body:FindFirstChild("Toggle action")
+    assert(toggleRow:FindFirstChild("Key").Text == "G" and toggleRow:FindFirstChild("Mode").Text == "TOGGLE" and toggleRow:FindFirstChild("State").Text == "ON")
+    overlay:Destroy()
+    library:Destroy()
+end)
+
+test("custom cursor covers UI space and restores native icon across focus transitions", function()
+    local library = makeLibrary()
+    local previousIcon = service.MouseIconEnabled
+    service.MouseIconEnabled = true
+    service.WindowFocused = Mock.signal()
+    local cursor = Extras.Cursor(library, {})
+    local point = V2.new(900, 800)
+    assert(cursor:Update(point) and cursor.Root.Visible and service.MouseIconEnabled == false, "cursor failed outside controls")
+    service.WindowFocusReleased:Fire()
+    assert(not cursor.Root.Visible and service.MouseIconEnabled == true, "focus release did not restore native icon")
+    service.WindowFocused:Fire()
+    assert(cursor.Root.Visible and service.MouseIconEnabled == false, "focus regain did not restore custom cursor")
+    library.Visible = false
+    cursor:Update(point)
+    assert(not cursor.Root.Visible and service.MouseIconEnabled == true, "hidden UI left custom cursor active")
+    cursor:Destroy()
+    library:Destroy()
+    service.MouseIconEnabled = previousIcon
+    service.WindowFocused = nil
 end)
 
 test("dispatcher movement drives actual window resize consumer", function()

@@ -1,6 +1,6 @@
 # Development status
 
-Poncho is undergoing a substantial UI and developer-tooling revision. This repository is the development home, not a declaration that the current live preview satisfies every acceptance criterion.
+Poncho is a development candidate, not a release. Local tests, live UI construction, physical input and pixel inspection are tracked as separate acceptance levels.
 
 ## Current direction
 
@@ -8,7 +8,7 @@ Poncho is undergoing a substantial UI and developer-tooling revision. This repos
 - Separate rounded, text-sized highlights for the active main tab and selected child. A vertical stem and horizontal branches connect the child navigation. No enclosing group-wide bubble.
 - Search slides left from its magnifier within the titlebar. Blank search does not display an empty detached results menu.
 - Descriptions appear only when hovering an explicit information i; normal option, row and control hover must not show them.
-- Stable hover contrast without button translation, smooth sliders with a growing drag thumb, glowing timed-hold feedback and a radial HSV picker.
+- Stationary hover contrast, synchronous slider values, growing captured thumbs, sandy-pastel timed-hold wash/caption, visible hex entry, and radial HSV controls.
 - TV-style open/close, full minimize/hide and reliable RightShift restoration.
 - Explicitly owned cursor, watermark, binding list, diagnostics, media and visual-only 3D preview helpers.
 
@@ -18,18 +18,20 @@ Poncho is undergoing a substantial UI and developer-tooling revision. This repos
 | --- | --- |
 | RightShift | The default visibility binding and processed-input handler are covered in fixtures; the user's report remains unresolved until the real application event path is exercised on the final build. |
 | Navigation | Separate parent/child text pills and branch connectors are implemented and fixture-tested; final rendered layout must still be captured and inspected. |
-| Cursor | The owned black/white cursor is enabled in the component model and offline lifecycle-tested; final rendered position/hit-test and native-icon restoration must be inspected. |
-| Hold actions | The advancing wash/halo/caption and cancel reset are implemented and fixture-tested; inspect real held and released pixels on the final build. |
+| Cursor | The full-screen owned cursor is live-tested as visible in the current snapshot and fixture-tested for focus/hide restoration; physical pointer/cursor pixels remain unverified. |
+| Hold actions | The sandy-pastel wash, leading edge, caption and cancel reset are implemented and fixture-tested; physical hold/release and pixels remain unverified. |
+| Keybind list | The live overlay shows current key/chord, mode and active state; its eight rows were present in the current live snapshot. Physical key activation still needs event-path acceptance. |
+| Viewports | Drag orbit, wheel zoom, closer fit and ownership cleanup pass focused contracts; physical pointer behavior and rendered avatar framing remain unverified. |
 | Descriptions | Explicit information-i behavior and `SetTooltip` refresh are fixture-tested; verify the real pointer event path and final screenshot. |
 | Media and previews | Audio lifecycle and visual-clone sanitization are fixture-tested; native local asset permissions and actual viewport/audio behavior remain acceptance checks. |
-| Current-source local gate | Pinned Lune 0.11.2 gate passes after the 25-comment review fixes: 18 Python tests, 14 offline fixture files, 128 integrated core cases, 63 compiled Luau files, and source-generation stability. Exact source/artifact hashes are in `dist/manifest.json`. |
-| Native contracts and file smoke | The last c7369a3 demo ran, but it is not this source hash. Client `30852` returned no console/DataModel output after a tagged read-only preflight, even after `potagent load`; final native tests require a usable in-game session. |
-| Visual quality | `potagent shot` fails with `no window for process RobloxPlayerBeta`, and computer-use capture fails during backend session setup. Pixel review is blocked, not passed. |
-| Publication | Post-review source head `678b0becb4b0485d41f95e37bb29f3b5de542b4f` is pushed; both GitHub `verify` jobs passed at that exact SHA. CodeRabbit was requested on this head and has not returned a review yet. PR #1 remains open. |
+| Current-source local gate | Pinned Lune 0.11.2 gate passes: 18 Python tests, 14 offline fixture files, 135 integrated core cases, 63 compiled Luau files, and source-generation stability. Exact hashes are in `dist/manifest.json`. |
+| Current-source live UI | Staged build ran in Potassium: `PONCHO_MODEL_READY 92 145 21`; follow-up snapshot reported one root/window, zero overlap/containment findings, zero errors, eight keybind rows and no gameplay calls. A local-player avatar clone is loaded on the hidden 3D-preview page with manual orbit (`AutoRotate = false`). |
+| Visual quality | `potagent shot` fails with `no window for process RobloxPlayerBeta`. Pixel review is blocked, not passed. |
+| Publication | PR #1 remains the feature-branch path and stays open. Verify remote checks and fresh review against the exact pushed head; no merge/release is claimed. |
 
 ## Review state
 
-The initial PR review at commit `98c5cb2` contained 66 inline comments; 63 were fixed and three verified already safe/stale. The fresh review on `a698af369238344e329f06af4e2a348c296a21dd` requested changes with 25 inline comments. All 25 were fixed locally with focused regressions and the post-review pinned gate passes. Follow-up commit `678b0becb4b0485d41f95e37bb29f3b5de542b4f` is pushed with both `verify` checks green. A new CodeRabbit review was requested on that exact head and remains pending; no approval is claimed.
+The initial PR review at `98c5cb2` contained 66 inline comments; 63 were addressed and three verified already safe/stale. The follow-up review on `a698af369238344e329f06af4e2a348c296a21dd` requested 25 changes; all were fixed with regressions and the pinned gate passed at the resulting `678b0be` generation. Those historical reviews do not cover the current UI-polish changes. Request and verify a fresh review on the current pushed head; no approval is claimed.
 
 ## Distribution status
 
@@ -37,7 +39,7 @@ Source and examples are in PR #1; there is no release tag. The repository curren
 
 ## Execution boundary
 
-The post-review pinned local gate and GitHub checks pass on source commit `678b0be`. The user authorized a UI-only preview; the last c7369a3 showcase predates these fixes. Current client `30852` returns no DataModel/output even after `potagent load`; `potagent shot` finds no RobloxPlayerBeta window, and computer-use capture cannot start. Do not infer current-source native or pixel acceptance from the earlier preview; resume when a usable verified client/window is available.
+The user authorized a UI-only preview. The current polished build was staged and executed in the verified Potassium baseplate client; the live model marker and structural snapshot are in `dist/manifest.json`. The host screenshot command still finds no `RobloxPlayerBeta` window, so pixel acceptance remains blocked. Keep the preview open for the user; do not infer physical input or pixel approval from this live snapshot.
 
 ## Evidence policy
 
