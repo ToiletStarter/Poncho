@@ -54,7 +54,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, FloatingExtras = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -116,6 +116,7 @@ function Poncho.new(options)
         self.PopupLayer = layer("Popups", 30)
         self.TooltipLayer = layer("Tooltips", 40)
         self.IntroLayer = layer("Loader", 50)
+        self.CursorLayer = layer("Cursor", 100)
         self.Popup = self.Owner:Give(Popup.new(self))
         self.Popups = self.Popup.Entries
         self.Context = self.Owner:Give(ContextMenu.new(self))
@@ -213,14 +214,41 @@ function Poncho:SetToggleKey(binding)
     return true
 end
 
+function Poncho:_RefreshFloatingExtras(except)
+    if self.Unloading then return end
+    for _, extra in ipairs(self.FloatingExtras or {}) do
+        if extra ~= except and not extra.Destroyed and type(extra.RefreshPlacement) == "function" then
+            local ok, detail = pcall(function()
+                extra:RefreshPlacement()
+                if type(extra._ApplyVisibility) == "function" then extra:_ApplyVisibility() end
+            end)
+            if not ok then self:_Error(detail) end
+        end
+    end
+    if self.Toast then self.Toast:_layout() end
+end
+
 function Poncho:_RegisterWindow(window)
     self.Windows[#self.Windows + 1] = window
     self.Owner:Give(window)
+    local function layoutOverlays()
+        self:_RefreshFloatingExtras()
+    end
+    for _, target in ipairs({window.Root, window.RestoreHandle}) do
+        if target then
+            for _, property in ipairs({"AbsolutePosition", "AbsoluteSize", "Visible"}) do
+                local ok, signal = pcall(function() return target:GetPropertyChangedSignal(property) end)
+                if ok then window.Scope:Give(signal:Connect(layoutOverlays)) end
+            end
+        end
+    end
+    layoutOverlays()
 end
 
 function Poncho:_UnregisterWindow(window)
     Util.Remove(self.Windows, window)
     self.Owner:Remove(window)
+    self:_RefreshFloatingExtras()
 end
 
 function Poncho:_SearchLocation(widget)

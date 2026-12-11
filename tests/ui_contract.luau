@@ -56,7 +56,9 @@ return function(Poncho, context)
         options.AutoSave = false
         options.Intro = false
         local rootsBefore = rootCount(options.Name)
-        return Poncho.new(options), options.Name, rootsBefore
+        local ui = Poncho.new(options)
+        if context.prepare then context.prepare(ui) end
+        return ui, options.Name, rootsBefore
     end
 
     local function withUi(label, callback, extra)

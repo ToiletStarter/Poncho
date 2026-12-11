@@ -2,10 +2,10 @@
 
 ## Quick start: one-line demo
 
-For the full numbered component catalogue, copy `dist/Poncho.luau` and `examples/Model.luau` into the Potassium workspace folder `PonchoDemo-Polish/` as `Poncho.luau` and `Model.luau`. Run this single line in Potassium:
+For the full numbered component catalogue, copy `dist/Poncho.luau` and `examples/Model.luau` into the Potassium workspace folder `PonchoDemo-Polish-v3/` as `Poncho.luau` and `Model.luau`. Run this single line in Potassium:
 
 ```lua
-local e=getgenv(); e.__PONCHO_MODEL_BUNDLE_PATH="PonchoDemo-Polish/Poncho.luau"; loadstring(readfile("PonchoDemo-Polish/Model.luau"))()
+local e=getgenv(); e.__PONCHO_MODEL_BUNDLE_PATH="PonchoDemo-Polish-v3/Poncho.luau"; e.__PONCHO_MODEL_BUNDLE_HASH="e127a4fbdefb0275a38d70fffc413b000c6c31d334a2530e1874d929be9d690d"; loadstring(readfile("PonchoDemo-Polish-v3/Model.luau"))()
 ```
 
 The demo opens on Catalogue and keeps the UI available for browsing. To build your own interface, import the library in one line and use the builder API:
@@ -18,7 +18,7 @@ local section = window:Tab({Name = "Main"}):Section({Name = "Controls"})
 section:Toggle({Name = "Enabled", Default = false})
 ```
 
-Development snapshot: the exact `PonchoDemo-Polish` package has been run in Potassium (92 samples, 145 widgets, 21 palette tokens); the follow-up snapshot is recorded in `dist/manifest.json`. Host capture cannot find a `RobloxPlayerBeta` window, so pixel acceptance remains blocked. PR #1 stays open; verify checks/review against its current head before any merge. No release or LICENSE is published.
+The current source bundle hash is `e127a4fbdefb0275a38d70fffc413b000c6c31d334a2530e1874d929be9d690d`. The last verified live preview was the earlier `PonchoDemo-Polish-v2` generation (92 samples, 145 widgets, 21 palette tokens) on the approved baseplate; its layout readback showed the floating panels clear of the main window and the cursor above Poncho-owned UI. The current bundle has passed local CI but was not staged or executed: the attached Potassium client had switched away from the approved baseplate, so live work stopped. Screenshot capture on the prior preview failed with `no window for process RobloxPlayerBeta`; current-generation pixels and physical input remain unverified. PR #1 remains open; no release or LICENSE is published.
 
 ## 2.1 release-candidate architecture
 
@@ -145,7 +145,7 @@ Springs support scalar, Vector2, Vector3, Color3 and UDim2 values. Each native t
 
 The centered loader is rain-free, with a dark textured progress track, white fill and simulated 2D light spill. Duration mode is presentation, not fabricated measured work. Use `PlayIntro({Manual = true})`, `SetIntroProgress(value, text, instant)` and `FinishIntro()` for actual progress; reduced motion is supported.
 
-Notifications use a black surface, inset white duration rail, and a fixed red dismiss button. Normal entries are capped at three; priority entries bypass that cap. `Duration = 0` makes a notification persistent until dismissed. Toast height follows its text rather than clipping every message into a fixed-height card.
+Notifications use a black surface, inset white duration rail, and a fixed red dismiss button. Normal entries are capped at three; priority entries bypass that cap. `Duration = 0` makes a notification persistent until dismissed. Toast height follows its text rather than clipping every message into a fixed-height card. Toasts choose a clear viewport position around visible Poncho windows, minimized-window restore handles and floating extras. When the stack exceeds available space, the newest fitting entries are shown and older entries wait with their duration paused; when no toast fits at all, the whole stack waits until space opens.
 
 ## Configuration and settings
 
@@ -230,7 +230,7 @@ Owned extras are available through `SetCursor`, `CreateWatermark`, `CreateKeybin
 
 Images/audio accept permitted Roblox IDs and workspace-local files. Direct HTTP/YouTube/HTML links fail explicitly; no media scraping or fake playback is provided. Audio stops on hide, failed reload and destruction. Preview imports clone explicit player Characters/Models/BaseParts, strip scripts, cap descendants and sanitize physics without changing source/world/gameplay cameras.
 
-Confirmation centers on its owner GUI with owner-sized dimming and rounded red/green hoverable buttons. `Warn(options)` requires explicit acceptance before its callback. Notifications use separated rounded bubbles and semantic warning/caution icons. `BackgroundTransparency` controls the window backing; initial collision avoidance uses cooperating rectangles or explicit `AvoidGui`, not arbitrary script hooks.
+Confirmation centers on its owner GUI with owner-sized dimming and rounded red/green hoverable buttons. `Warn(options)` requires explicit acceptance before its callback. Notifications use separated rounded bubbles and semantic warning/caution icons. `BackgroundTransparency` controls the window backing. Watermarks and keybind lists avoid visible Poncho windows, minimized restore handles and one another, adapting to window movement and resize; toasts follow the same unobstructed-area policy. When no safe area exists, floating panels or toasts wait hidden and return when space opens. Window placement only avoids cooperating rectangles or explicit `AvoidGui`, not arbitrary script hooks.
 
 Read the [detailed API reference](docs/API.md), [theming and tokens](docs/THEMING.md), [component APIs and limits](docs/COMPONENTS.md), [Potassium adapter compatibility](docs/POTASSIUM.md), [portable CI and evidence levels](docs/TESTING.md), and [current acceptance status](docs/STATUS.md).
 

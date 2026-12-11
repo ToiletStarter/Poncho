@@ -15,7 +15,11 @@ end
 if previous and previous.Unload then previous:Unload() end
 local ui = Poncho.new({Name = "Poncho Component Model", Appearance = "Poncho", RequirePotassium = true, ConfigNamespace = "component_model", AutoLoad = false, AutoSave = false, Intro = false})
 local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 900)
-local window = ui:CreateWindow({Id = "component_model", Title = "poncho  /  component model", Navigation = "Sidebar", Size = UDim2.fromOffset(math.min(900, viewport.X - 40), math.min(900, viewport.Y - 48))})
+local sideRail = 344
+local windowSize = Vector2.new(math.min(900, math.max(320, viewport.X - sideRail * 2)), math.min(900, viewport.Y - 48))
+local windowPosition
+if viewport.X < windowSize.X + sideRail * 2 then windowPosition = UDim2.fromOffset(12 + windowSize.X * 0.5, viewport.Y * 0.5) end
+local window = ui:CreateWindow({Id = "component_model", Title = "poncho  /  component model", Navigation = "Sidebar", Size = UDim2.fromOffset(windowSize.X, windowSize.Y), Position = windowPosition})
 local catalogue = window:Tab({Name = "Catalogue"})
 local navigation = window:Tab({Name = "Navigation"})
 local palettes = window:Tab({Name = "Palette tokens"})

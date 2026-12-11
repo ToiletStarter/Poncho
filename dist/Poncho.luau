@@ -2590,7 +2590,7 @@ function Poncho.new(options)
     if previous and previous.Unload then
         previous:Unload()
     end
-    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, Environment = environment}, Poncho)
+    local self = setmetatable({Name = options.Name or "Poncho", Windows = {}, Widgets = {}, WidgetSet = {}, FlagWidgets = {}, Loaded = {}, Pinned = {}, RegisteredWidgets = {}, SearchEntries = {}, SearchIndex = {}, Errors = {}, Unloading = false, Visible = true, Applying = false, AutoSave = options.AutoSave ~= false, AutoloadEnabled = true, Dirty = false, DirtyRevision = 0, Saving = false, ManualDisableAnimations = options.DisableAnimations == true, RainEnabled = options.Rain ~= false, RainOptions = Util.Copy(options.RainOptions or {}), RainDrops = {}, Depth = 10, Style = {Density = "Comfortable", CornerRadius = 14, BorderIntensity = 0.8, ControlBorders = false, Scale = 1}, Flags = {DisableAnimations = false, AnimationSpeed = 1, RespectReducedMotion = options.RespectReducedMotion ~= false}, LoadedWindows = {}, FloatingExtras = {}, Environment = environment}, Poncho)
     self.Owner = Ownership.new(nil, function(detail) self:_Error(detail) end)
     self.Scope = self.Owner
     self.Initializing = true
@@ -2652,6 +2652,7 @@ function Poncho.new(options)
         self.PopupLayer = layer("Popups", 30)
         self.TooltipLayer = layer("Tooltips", 40)
         self.IntroLayer = layer("Loader", 50)
+        self.CursorLayer = layer("Cursor", 100)
         self.Popup = self.Owner:Give(Popup.new(self))
         self.Popups = self.Popup.Entries
         self.Context = self.Owner:Give(ContextMenu.new(self))
@@ -2749,14 +2750,41 @@ function Poncho:SetToggleKey(binding)
     return true
 end
 
+function Poncho:_RefreshFloatingExtras(except)
+    if self.Unloading then return end
+    for _, extra in ipairs(self.FloatingExtras or {}) do
+        if extra ~= except and not extra.Destroyed and type(extra.RefreshPlacement) == "function" then
+            local ok, detail = pcall(function()
+                extra:RefreshPlacement()
+                if type(extra._ApplyVisibility) == "function" then extra:_ApplyVisibility() end
+            end)
+            if not ok then self:_Error(detail) end
+        end
+    end
+    if self.Toast then self.Toast:_layout() end
+end
+
 function Poncho:_RegisterWindow(window)
     self.Windows[#self.Windows + 1] = window
     self.Owner:Give(window)
+    local function layoutOverlays()
+        self:_RefreshFloatingExtras()
+    end
+    for _, target in ipairs({window.Root, window.RestoreHandle}) do
+        if target then
+            for _, property in ipairs({"AbsolutePosition", "AbsoluteSize", "Visible"}) do
+                local ok, signal = pcall(function() return target:GetPropertyChangedSignal(property) end)
+                if ok then window.Scope:Give(signal:Connect(layoutOverlays)) end
+            end
+        end
+    end
+    layoutOverlays()
 end
 
 function Poncho:_UnregisterWindow(window)
     Util.Remove(self.Windows, window)
     self.Owner:Remove(window)
+    self:_RefreshFloatingExtras()
 end
 
 function Poncho:_SearchLocation(widget)
@@ -3803,6 +3831,37 @@ local function visible(library)
     return not library or library.Visible ~= false
 end
 
+local positionNames = {topleft = true, top = true, topright = true, left = true, center = true, right = true, bottomleft = true, bottom = true, bottomright = true}
+
+local function screenBounds(parent)
+    local position = getProperty(parent, "AbsolutePosition")
+    local size = getProperty(parent, "AbsoluteSize")
+    if typeof(position) ~= "Vector2" or typeof(size) ~= "Vector2" then return nil end
+    local viewportSize
+    pcall(function() viewportSize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize end)
+    if typeof(viewportSize) == "Vector2" and viewportSize.X > 0 and viewportSize.Y > 0 then
+        return {left = 0, top = 0, right = viewportSize.X, bottom = viewportSize.Y}
+    end
+    return {left = math.max(0, position.X), top = math.max(0, position.Y), right = position.X + size.X, bottom = position.Y + size.Y}
+end
+
+local function guiRect(root)
+    local position = getProperty(root, "AbsolutePosition")
+    local size = getProperty(root, "AbsoluteSize")
+    if typeof(position) ~= "Vector2" or typeof(size) ~= "Vector2" then return nil end
+    return {left = position.X, top = position.Y, right = position.X + size.X, bottom = position.Y + size.Y}
+end
+
+local function containsRect(outer, inner, margin)
+    margin = margin or 0
+    return inner.left >= outer.left + margin and inner.top >= outer.top + margin and inner.right <= outer.right - margin and inner.bottom <= outer.bottom - margin
+end
+
+local function overlapsRect(left, right, gap)
+    gap = gap or 0
+    return left.left < right.right + gap and right.left < left.right + gap and left.top < right.bottom + gap and right.top < left.bottom + gap
+end
+
 local function applyPosition(root, position)
     if typeof(position) == "UDim2" then
         root.AnchorPoint = Vector2.new(0, 0)
@@ -3811,21 +3870,145 @@ local function applyPosition(root, position)
     end
     local key = type(position) == "string" and position:lower():gsub("[%s_%-]", "") or "topleft"
     local positions = {
-        topleft = {Vector2.new(0, 0), UDim2.fromOffset(12, 12)},
-        top = {Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 12)},
-        topright = {Vector2.new(1, 0), UDim2.new(1, -12, 0, 12)},
-        left = {Vector2.new(0, 0.5), UDim2.new(0, 12, 0.5, 0)},
-        center = {Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)},
-        right = {Vector2.new(1, 0.5), UDim2.new(1, -12, 0.5, 0)},
-        bottomleft = {Vector2.new(0, 1), UDim2.new(0, 12, 1, -12)},
-        bottom = {Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -12)},
-        bottomright = {Vector2.new(1, 1), UDim2.new(1, -12, 1, -12)},
+        topleft = {Vector2.new(0, 0), 0, 0},
+        top = {Vector2.new(0.5, 0), 0.5, 0},
+        topright = {Vector2.new(1, 0), 1, 0},
+        left = {Vector2.new(0, 0.5), 0, 0.5},
+        center = {Vector2.new(0.5, 0.5), 0.5, 0.5},
+        right = {Vector2.new(1, 0.5), 1, 0.5},
+        bottomleft = {Vector2.new(0, 1), 0, 1},
+        bottom = {Vector2.new(0.5, 1), 0.5, 1},
+        bottomright = {Vector2.new(1, 1), 1, 1},
     }
     local value = positions[key]
     if not value then return false, "unknown position" end
-    root.AnchorPoint = value[1]
-    root.Position = value[2]
+    local parent = root.Parent
+    local parentPosition = parent and getProperty(parent, "AbsolutePosition") or Vector2.new(0, 0)
+    local parentSize = parent and getProperty(parent, "AbsoluteSize") or Vector2.new(0, 0)
+    if typeof(parentPosition) ~= "Vector2" then parentPosition = Vector2.new(0, 0) end
+    if typeof(parentSize) ~= "Vector2" then parentSize = Vector2.new(0, 0) end
+    local bounds = screenBounds(parent) or {left = parentPosition.X, top = parentPosition.Y, right = parentPosition.X + parentSize.X, bottom = parentPosition.Y + parentSize.Y}
+    local horizontal = value[2] == 0 and bounds.left + 12 or value[2] == 1 and bounds.right - 12 or (bounds.left + bounds.right) * 0.5
+    local vertical = value[3] == 0 and bounds.top + 12 or value[3] == 1 and bounds.bottom - 12 or (bounds.top + bounds.bottom) * 0.5
+    local anchor = value[1]
+    root.AnchorPoint = anchor
+    root.Position = UDim2.fromOffset(horizontal - parentPosition.X, vertical - parentPosition.Y)
     return true
+end
+
+local function floatingCandidates(preferred)
+    local candidates, seen = {}, {}
+    if preferred ~= nil and typeof(preferred) ~= "UDim2" and (type(preferred) ~= "string" or not positionNames[preferred:lower():gsub("[%s_%-]", "")]) then return candidates end
+    local function add(value)
+        local key = type(value) == "string" and value:lower():gsub("[%s_%-]", "") or tostring(value)
+        if not seen[key] then seen[key] = true; candidates[#candidates + 1] = value end
+    end
+    if preferred ~= nil then add(preferred) end
+    for _, value in ipairs({"TopRight", "TopLeft", "BottomRight", "BottomLeft", "Right", "Left", "Top", "Bottom", "Center"}) do add(value) end
+    return candidates
+end
+
+local function overlapsWindow(library, rect)
+    for _, window in ipairs(library.Windows or {}) do
+        if window and not window.Destroyed then
+            local target
+            if window.Minimized then
+                if window.RestoreHandle and window.RestoreHandle.Visible then target = window.RestoreHandle end
+            elseif window.Visible and window.Root and window.Root.Visible then
+                target = window.Root
+            end
+            local windowRect = target and guiRect(target)
+            if windowRect and overlapsRect(rect, windowRect, 8) then return true end
+        end
+    end
+    return false
+end
+
+local function overlapsFloating(library, handle, rect)
+    for _, other in ipairs(library.FloatingExtras or {}) do
+        if other ~= handle and not other.Destroyed and other.Root and other.Root.Visible then
+            local otherRect = guiRect(other.Root)
+            if otherRect and overlapsRect(rect, otherRect, 8) then return true end
+        end
+    end
+    return false
+end
+
+local function connectFloatingGeometry(handle, window)
+    local root = window and window.Root
+    if not root then return end
+    for _, property in ipairs({"AbsolutePosition", "AbsoluteSize", "Visible"}) do
+        local ok, signal = pcall(function() return root:GetPropertyChangedSignal(property) end)
+        if ok then
+            connectSignal(handle.PlacementScope, signal, function()
+                handle:RefreshPlacement()
+                if handle._ApplyVisibility then handle:_ApplyVisibility() end
+            end)
+        end
+    end
+end
+
+local function registerFloating(library, handle, options)
+    options = type(options) == "table" and options or {}
+    library.FloatingExtras = library.FloatingExtras or {}
+    library.FloatingExtras[#library.FloatingExtras + 1] = handle
+    local root = handle.Root
+    handle.PreferredPosition = options.Position or handle.PreferredPosition or "TopLeft"
+    handle.PlacementBlocked = #floatingCandidates(handle.PreferredPosition) == 0
+    handle.PlacementScope = Ownership.new(handle.Scope)
+    handle._WatchWindows = function(self)
+        local windows = library.Windows or {}
+        local changed = #windows ~= #(self.WatchedWindows or {})
+        if not changed then
+            for index, window in ipairs(windows) do
+                if self.WatchedWindows[index] ~= window then changed = true; break end
+            end
+        end
+        if not changed then return end
+        self.PlacementScope:Destroy()
+        self.PlacementScope = Ownership.new(self.Scope)
+        self.WatchedWindows = table.clone(windows)
+        for _, window in ipairs(windows) do connectFloatingGeometry(self, window) end
+    end
+    function handle:RefreshPlacement(position)
+        if self.Destroyed then return false, "overlay is destroyed" end
+        self:_WatchWindows()
+        local preferred = position or self.PreferredPosition
+        local candidates = floatingCandidates(preferred)
+        if #candidates == 0 then return false, "unknown position" end
+        if position ~= nil then self.PreferredPosition = position end
+        if root.Parent ~= library.Layer then
+            local ok, reason = applyPosition(root, preferred)
+            self.PlacementBlocked = not ok
+            return ok, reason
+        end
+        local safe = screenBounds(library.Layer)
+        if not safe then self.PlacementBlocked = true; return false, "viewport bounds are unavailable" end
+        for _, candidate in ipairs(candidates) do
+            local positioned = applyPosition(root, candidate)
+            local rect = positioned and guiRect(root)
+            if rect and containsRect(safe, rect, 8) and not overlapsWindow(library, rect) and not overlapsFloating(library, self, rect) then
+                self.PreferredPosition = position or self.PreferredPosition
+                self.Position = candidate
+                self.PlacementBlocked = false
+                return true
+            end
+        end
+        self.PlacementBlocked = true
+        return false, "no screen space outside the visible windows"
+    end
+    connectSignal(handle.Scope, library.Layer:GetPropertyChangedSignal("AbsoluteSize"), function()
+        handle:RefreshPlacement()
+        if handle._ApplyVisibility then handle:_ApplyVisibility() end
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(handle) end
+    end, "floating-viewport")
+    handle.Scope:Give(function()
+        local index = table.find(library.FloatingExtras, handle)
+        if index then table.remove(library.FloatingExtras, index) end
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(handle) end
+    end, "floating-registry")
+    handle:RefreshPlacement()
+    return handle.PlacementBlocked == false
 end
 
 local function ownedTarget(library, target)
@@ -3847,14 +4030,16 @@ end
 
 function Extras.Cursor(library, options)
     options = type(options) == "table" and options or {}
-    local parent = options.Parent or library.TooltipLayer or library.Layer
+    local parent = library.CursorLayer or library.TooltipLayer or library.Layer
     local root = Util.Create("Frame", {
         Name = options.Name or "OwnedCursor",
+        Active = false,
+        Selectable = false,
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(0, 0),
         Size = UDim2.fromOffset(18, 22),
         Visible = false,
-        ZIndex = options.ZIndex or 100,
+        ZIndex = math.max(100, math.floor(clampNumber(options.ZIndex, 100, 100, 1000))),
     }, parent)
     for row = 0, 12 do
         local width = math.max(2, math.floor(row * 0.72) + 2)
@@ -3967,8 +4152,9 @@ function Extras.Watermark(library, options)
         BackgroundColor3 = theme(library, "SurfaceRaised", Color3.fromRGB(28, 28, 32)),
         BackgroundTransparency = options.BackgroundTransparency == nil and 0.12 or clampNumber(options.BackgroundTransparency, 0.12, 0, 1),
         Size = UDim2.fromOffset(180, 28),
+        Visible = false,
         ZIndex = options.ZIndex or 60,
-    }, options.Parent or library.Layer)
+    }, library.Layer)
     bindTheme(library, root, "SurfaceRaised", "BackgroundColor3")
     if library.Layout then
         library.Layout:Round(root, options.Radius or 7)
@@ -3990,6 +4176,10 @@ function Extras.Watermark(library, options)
         return self.Brand .. "  •  " .. self.Version
     end
 
+    function handle:_ApplyVisibility()
+        root.Visible = self.Enabled and visible(library) and not self.PlacementBlocked
+    end
+
     function handle:Refresh()
         if self.Destroyed then return false, "watermark is destroyed" end
         label.Text = self:_Compose()
@@ -3999,7 +4189,9 @@ function Extras.Watermark(library, options)
             if ok then width = Util.Clamp(math.ceil(measured) + 22, 90, 360) end
         end
         root.Size = UDim2.fromOffset(width, options.Height or 28)
-        root.Visible = self.Enabled and visible(library)
+        self:RefreshPlacement()
+        self:_ApplyVisibility()
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(self) end
         return true
     end
 
@@ -4022,20 +4214,22 @@ function Extras.Watermark(library, options)
     end
 
     function handle:SetPosition(position)
-        local ok, reason = applyPosition(root, position)
-        if not ok then return false, reason end
-        self.Position = position
-        return true
+        local ok, reason = self:RefreshPlacement(position)
+        self:_ApplyVisibility()
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(self) end
+        return ok, reason
     end
 
     function handle:SetVisible(enabled)
         if self.Destroyed then return false, "watermark is destroyed" end
         self.Enabled = enabled == true
-        root.Visible = self.Enabled and visible(library)
+        self:_ApplyVisibility()
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(self) end
         return true
     end
 
-    local positioned, reason = handle:SetPosition(options.Position or "TopLeft")
+    registerFloating(library, handle, options)
+    local positioned, reason = handle:RefreshPlacement(options.Position or "TopLeft")
     if not positioned then report(library, reason) end
     handle:Refresh()
     followVisibility(library, handle.Scope, function() handle:Refresh() end)
@@ -4088,7 +4282,7 @@ function Extras.KeybindList(library, options)
         Size = UDim2.fromOffset(clampNumber(options.Width, 220, 120, 420), 30),
         Visible = false,
         ZIndex = options.ZIndex or 55,
-    }, options.Parent or library.Layer)
+    }, library.Layer)
     bindTheme(library, root, "SurfaceRaised", "BackgroundColor3")
     if library.Layout then
         library.Layout:Round(root, options.Radius or 7)
@@ -4104,6 +4298,7 @@ function Extras.KeybindList(library, options)
     handle.PollInterval = clampNumber(options.PollInterval, 0.65, 0.25, 4)
     handle.Rows = {}
     handle.WatchScope = Ownership.new(handle.Scope)
+    registerFloating(library, handle, options)
 
     function handle:Snapshot()
         local copy = {}
@@ -4132,6 +4327,10 @@ function Extras.KeybindList(library, options)
             self:_ScheduleRefresh()
         end)
         self.Scope:Give(ticket, "keybind-refresh")
+    end
+
+    function handle:_ApplyVisibility()
+        root.Visible = self.Enabled and visible(library) and #self.Rows > 0 and not self.PlacementBlocked
     end
 
     function handle:Refresh(schedule)
@@ -4184,20 +4383,31 @@ function Extras.KeybindList(library, options)
             state.Size = UDim2.fromOffset(32, 20)
         end
         root.Size = UDim2.fromOffset(root.Size.X.Offset, 34 + #self.Rows * rowHeight + math.max(0, #self.Rows - 1) * rowGap)
-        root.Visible = self.Enabled and visible(library) and #self.Rows > 0
+        self:RefreshPlacement()
+        self:_ApplyVisibility()
         self:_WatchRows()
         if schedule ~= false then self:_ScheduleRefresh() end
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(self) end
         return true
+    end
+
+    function handle:SetPosition(position)
+        local ok, reason = self:RefreshPlacement(position)
+        self:_ApplyVisibility()
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(self) end
+        return ok, reason
     end
 
     function handle:SetVisible(enabled)
         if self.Destroyed then return false, "keybind list is destroyed" end
         self.Enabled = enabled == true
-        return self:Refresh()
+        if self.Enabled then return self:Refresh() end
+        self:_ApplyVisibility()
+        self.Scope:Clean("keybind-refresh")
+        if type(library._RefreshFloatingExtras) == "function" then library:_RefreshFloatingExtras(self) end
+        return true
     end
 
-    local positioned, reason = applyPosition(root, options.Position or "BottomRight")
-    if not positioned then report(library, reason) end
     if library.Changed then connectSignal(handle.Scope, library.Changed, function() handle:Refresh() end) end
     if library.StateChanged then connectSignal(handle.Scope, library.StateChanged, function() handle:Refresh() end) end
     followVisibility(library, handle.Scope, function() handle:Refresh() end)
@@ -7283,29 +7493,169 @@ local Ownership = require("Ownership")
 local Toast = {}
 Toast.__index = Toast
 
+local function viewportBounds(library)
+    local size
+    pcall(function() size = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize end)
+    if typeof(size) ~= "Vector2" or size.X <= 0 or size.Y <= 0 then size = library.Layer.AbsoluteSize end
+    local position = library.Layer.AbsolutePosition
+    if typeof(position) ~= "Vector2" then position = Vector2.new(0, 0) end
+    return {left = 0, top = 0, right = size.X, bottom = size.Y}, position
+end
+
+local function rectangle(instance)
+    local ok, position, size = pcall(function() return instance.AbsolutePosition, instance.AbsoluteSize end)
+    if not ok or typeof(position) ~= "Vector2" or typeof(size) ~= "Vector2" then return nil end
+    return {left = position.X, top = position.Y, right = position.X + size.X, bottom = position.Y + size.Y}
+end
+
+local function contains(outer, inner, margin)
+    return inner.left >= outer.left + margin and inner.top >= outer.top + margin and inner.right <= outer.right - margin and inner.bottom <= outer.bottom - margin
+end
+
+local function overlaps(left, right, gap)
+    return left.left < right.right + gap and right.left < left.right + gap and left.top < right.bottom + gap and right.top < left.bottom + gap
+end
+
+local function blocked(library, rect)
+    for _, window in ipairs(library.Windows or {}) do
+        if window and not window.Destroyed then
+            local target
+            if window.Minimized then
+                if window.RestoreHandle and window.RestoreHandle.Visible then target = window.RestoreHandle end
+            elseif window.Visible and window.Root and window.Root.Visible then
+                target = window.Root
+            end
+            local bounds = target and rectangle(target)
+            if bounds and overlaps(rect, bounds, 8) then return true end
+        end
+    end
+    for _, extra in ipairs(library.FloatingExtras or {}) do
+        if extra and not extra.Destroyed and extra.Root and extra.Root.Visible then
+            local bounds = rectangle(extra.Root)
+            if bounds and overlaps(rect, bounds, 8) then return true end
+        end
+    end
+    return false
+end
+
+local positions = {TopRight = true, TopCenter = true, TopLeft = true, Right = true, Left = true, BottomRight = true, BottomCenter = true, BottomLeft = true}
+
+local function candidatePositions(preferred)
+    local candidates, seen = {}, {}
+    local function add(value)
+        if positions[value] and not seen[value] then seen[value] = true; candidates[#candidates + 1] = value end
+    end
+    add(preferred)
+    for _, value in ipairs({"BottomRight", "TopRight", "BottomLeft", "TopLeft", "TopCenter", "BottomCenter", "Right", "Left"}) do add(value) end
+    return candidates
+end
+
+local function stackRects(entries, viewport, position, gap)
+    local totalHeight = 0
+    local dimensions = {}
+    for index, entry in ipairs(entries) do
+        local scale = entry.UIScale.Scale
+        local root = entry.Root
+        local width = root.Size.X.Offset * scale
+        local height = root.Size.Y.Offset * scale
+        dimensions[index] = {width = width, height = height}
+        totalHeight += height
+        if index > 1 then totalHeight += gap end
+    end
+    local topAligned = position:sub(1, 3) == "Top"
+    local bottomAligned = position:sub(1, 6) == "Bottom"
+    local rightAligned = position:find("Right", 1, true) ~= nil
+    local leftAligned = position:find("Left", 1, true) ~= nil
+    local x
+    if rightAligned then x = viewport.right - 16
+    elseif leftAligned then x = viewport.left + 16
+    else x = (viewport.left + viewport.right) * 0.5 end
+    local y
+    if topAligned then y = viewport.top + 16
+    elseif bottomAligned then y = viewport.bottom - 16
+    else y = (viewport.top + viewport.bottom - totalHeight) * 0.5 end
+    local rects = {}
+    if bottomAligned then
+        y = viewport.bottom - 16
+        for index, dimension in ipairs(dimensions) do
+            local left
+            if rightAligned then left = x - dimension.width
+            elseif leftAligned then left = x
+            else left = x - dimension.width * 0.5 end
+            y -= dimension.height
+            rects[index] = {left = left, top = y, right = left + dimension.width, bottom = y + dimension.height}
+            y -= gap
+        end
+        return rects
+    end
+    for index, dimension in ipairs(dimensions) do
+        local left
+        if rightAligned then left = x - dimension.width
+        elseif leftAligned then left = x
+        else left = x - dimension.width * 0.5 end
+        rects[index] = {left = left, top = y, right = left + dimension.width, bottom = y + dimension.height}
+        y += dimension.height + gap
+    end
+    return rects
+end
+
 function Toast.new(library)
-    return setmetatable({Library = library, Scope = Ownership.new(), Entries = {}, AllEntries = {}, Counter = 0, Limit = 3, Position = "BottomRight", Destroyed = false}, Toast)
+    local self = setmetatable({Library = library, Scope = Ownership.new(), Entries = {}, AllEntries = {}, Counter = 0, Limit = 3, Position = "BottomRight", PreferredPosition = "BottomRight", Destroyed = false, PlacementBlocked = false}, Toast)
+    for _, property in ipairs({"AbsolutePosition", "AbsoluteSize"}) do
+        local ok, signal = pcall(function() return library.Layer:GetPropertyChangedSignal(property) end)
+        if ok then self.Scope:Give(signal:Connect(function() self:_layout() end)) end
+    end
+    if library.StyleChanged then self.Scope:Give(library.StyleChanged:Connect(function() self:_layout() end)) end
+    return self
 end
 
 function Toast:_layout()
-    local viewport = self.Library.Layer.AbsoluteSize
-    local offset = 24
+    local library = self.Library
+    local viewport, parentPosition = viewportBounds(library)
+    local count = #self.Entries
+    if count == 0 then self.PlacementBlocked = false; return true end
     for _, entry in ipairs(self.Entries) do
-        local root = entry.Root
-        entry.UIScale.Scale = math.min(self.Library.Style.Scale, math.max(0.1, (viewport.X - 32) / root.Size.X.Offset))
-        local top = self.Position ~= "BottomRight"
-        root.AnchorPoint = self.Position == "TopCenter" and Vector2.new(0.5, 0) or Vector2.new(1, top and 0 or 1)
-        entry.TargetPosition = UDim2.fromOffset(self.Position == "TopCenter" and viewport.X / 2 or viewport.X - 16, top and offset or viewport.Y - offset)
-        self.Library.Animation:Tween(root, 0.18, {Position = entry.TargetPosition})
-        offset += root.Size.Y.Offset * entry.UIScale.Scale + 18
+        entry.UIScale.Scale = math.min(library.Style.Scale, math.max(0.1, (viewport.right - viewport.left - 32) / entry.Root.Size.X.Offset))
     end
+    local selected, selectedRects, visibleCount
+    for limit = count, 1, -1 do
+        local visibleEntries = {}
+        for index = 1, limit do visibleEntries[index] = self.Entries[index] end
+        for _, position in ipairs(candidatePositions(self.PreferredPosition)) do
+            local rects = stackRects(visibleEntries, viewport, position, 18)
+            local clear = true
+            for _, rect in ipairs(rects) do
+                if not contains(viewport, rect, 8) or blocked(library, rect) then clear = false; break end
+            end
+            if clear then
+                selected, selectedRects, visibleCount = position, rects, limit
+                break
+            end
+        end
+        if selected then break end
+    end
+    self.PlacementBlocked = selected == nil
+    for index, entry in ipairs(self.Entries) do
+        local rect = selected and index <= visibleCount and selectedRects[index]
+        if rect then
+            entry.Root.AnchorPoint = Vector2.new(0, 0)
+            entry.Root.Position = UDim2.fromOffset(rect.left - parentPosition.X, rect.top - parentPosition.Y)
+            entry.Root.Visible = true
+            entry.PlacementBlocked = false
+        else
+            entry.Root.Visible = false
+            entry.PlacementBlocked = true
+        end
+    end
+    if selected then self.Position = selected end
+    return selected ~= nil
 end
 
 function Toast:_remove(entry)
     if not entry or entry.Removed or entry.Destroyed then return end
     entry.Removed = true
     Util.Remove(self.Entries, entry)
-    self.Library.Animation:Tween(entry.Root, 0.15, {Position = UDim2.fromOffset(self.Library.Layer.AbsoluteSize.X + entry.Root.Size.X.Offset + 16, entry.Root.Position.Y.Offset)})
+    entry.Root.Visible = false
     if self.Library.Flags.DisableAnimations then entry:Destroy()
     else self.Library.Runtime:Delay(0.17 / self.Library.Flags.AnimationSpeed, function() entry:Destroy() end, entry.Scope) end
     self:_layout()
@@ -7315,13 +7665,13 @@ function Toast:Push(options)
     if self.Destroyed then return nil end
     options = type(options) == "string" and {Text = options} or options or {}
     local library = self.Library
-    if options.Position == "TopRight" or options.Position == "TopCenter" or options.Position == "BottomRight" then self.Position = options.Position end
+    if type(options.Position) == "string" and positions[options.Position] then self.PreferredPosition = options.Position end
     local width = math.min(320, math.max(120, (library.Layer.AbsoluteSize.X - 32) / library.Style.Scale))
     local text = tostring(options.Text or "")
     local bodyHeight = math.max(17, math.ceil(library.Layout:MeasureWrapped(text, math.max(1, width - 32), 12).Y))
     local height = 52 + bodyHeight
     local scope = Ownership.new()
-    local root = Util.Create("Frame", {Name = "Toast", BackgroundColor3 = library.Theme:Get("Black"), Size = UDim2.fromOffset(width, height), Position = UDim2.fromOffset(library.Layer.AbsoluteSize.X + width + 16, library.Layer.AbsoluteSize.Y - 16)}, library.NotificationLayer)
+    local root = Util.Create("Frame", {Name = "Toast", BackgroundColor3 = library.Theme:Get("Black"), Size = UDim2.fromOffset(width, height), Position = UDim2.fromOffset(library.Layer.AbsoluteSize.X + width + 16, library.Layer.AbsoluteSize.Y - 16), Visible = false}, library.NotificationLayer)
     library.Theme:Bind(root, "Black", "BackgroundColor3")
     library.Layout:Round(root, 16)
     library.Layout:Stroke(root, "Stroke", 0.5)
@@ -7365,10 +7715,12 @@ function Toast:Push(options)
     scope:Give(close.Activated:Connect(function() entry:Dismiss() end))
     local duration = math.max(0, Util.Finite(options.Duration, 4))
     if duration > 0 then
-        local deadline = library.Runtime.Time + duration
-        library.Runtime:Every(function()
-            progress.Size = UDim2.fromScale(Util.Clamp((deadline - library.Runtime.Time) / duration, 0, 1), 1)
-            if library.Runtime.Time >= deadline then entry:Dismiss() end
+        entry.Remaining = duration
+        library.Runtime:Every(function(delta)
+            if entry.PlacementBlocked or library.Visible == false then return end
+            entry.Remaining = math.max(0, entry.Remaining - delta)
+            progress.Size = UDim2.fromScale(Util.Clamp(entry.Remaining / duration, 0, 1), 1)
+            if entry.Remaining <= 0 then entry:Dismiss() end
         end, scope)
     else rail.Visible = false end
     local normal = 0

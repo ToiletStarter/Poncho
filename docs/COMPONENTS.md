@@ -42,7 +42,11 @@ Core exposes extras through small wrappers so callers do not need to require `Ex
 
 ### Cursor ownership and restoration
 
-The cursor overlay follows the pointer across the screen whenever the library is visible, not only while hovering a Poncho control. It captures the prior `UserInputService.MouseIconEnabled` value before hiding the native icon, then restores that exact value when the library hides, focus is released, the extra is disabled, or the handle/library is destroyed. Focus regain resumes the custom cursor only if the library and cursor are still enabled.
+The cursor overlay follows the pointer across the screen whenever the library is visible, not only while hovering a Poncho control. It lives in a dedicated top layer above all Poncho-owned windows, notifications, popups, tooltips, and loader UI, and does not capture pointer input. It captures the prior `UserInputService.MouseIconEnabled` value before hiding the native icon, then restores that exact value when the library hides, focus is released, the extra is disabled, or the handle/library is destroyed. Focus regain resumes the custom cursor only if the library and cursor are still enabled. This Z-order guarantee covers Poncho-owned UI, not unrelated ScreenGuis controlled by other code.
+
+### Floating placement avoids the main window
+
+Watermarks and keybind lists select a clear on-screen corner and reposition when a Poncho window moves, resizes, appears, or hides. They avoid visible Poncho windows, the visible restore handle of a minimized window, and one another. If a full-screen window leaves no clear rectangle, the affected extra stays hidden without discarding its handle or data, then reappears when space becomes available. Notifications use the same free-space rule, stack without colliding with other notices or floating extras, and accept `Position = "TopLeft" | "TopCenter" | "TopRight" | "Left" | "Right" | "BottomLeft" | "BottomCenter" | "BottomRight"`. The newest toasts that fit stay visible while older entries wait with their duration paused; if no single toast fits, the stack waits hidden until space opens. A popup opened from a control remains an intentional, control-owned interaction surface.
 
 ### Keybind-list state is live state
 

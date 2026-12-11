@@ -151,7 +151,7 @@ Appearance presets: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, N
 ## Search, notices, scopes, diagnostics and motion
 
 - `Search(query)` returns ranked matching widgets; `OpenCommandPalette(options)` opens titlebar-origin search and routes selection to the owning page/control.
-- `Notify(options)` creates status-colored notification cards. `Confirm(options)` and `Warn(options)` are owner-centered choice surfaces; `Warn` calls its continuation only on explicit confirm.
+- `Notify(options)` creates status-colored notification cards. `Position` accepts `TopLeft`, `TopCenter`, `TopRight`, `Left`, `Right`, `BottomLeft`, `BottomCenter`, or `BottomRight`; placement avoids visible library windows, minimized restore handles, and floating extras. The newest fitting entries remain visible while overflow entries wait with their duration paused; when no toast fits, the whole stack waits until a clear region opens. `Confirm(options)` and `Warn(options)` are owner-centered choice surfaces; `Warn` calls its continuation only on explicit confirm.
 - `CreateScope()` and `OnUnload(callback)` attach caller-owned resources to deterministic teardown.
 - `RegisterWidget(name, constructor)` enables a custom factory. `section:Widget(name, options)` constructs it; return a handle with `Root`, `Refresh(width)`, and `Destroy()`. Construction failure rolls back the failed widget's owned resources.
 - `RegisterContextAction(name, callback, {AppliesTo = predicate})` returns an idempotent unregister handle.

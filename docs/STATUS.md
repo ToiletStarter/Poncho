@@ -18,14 +18,16 @@ Poncho is a development candidate, not a release. Local tests, live UI construct
 | --- | --- |
 | RightShift | The default visibility binding and processed-input handler are covered in fixtures; the user's report remains unresolved until the real application event path is exercised on the final build. |
 | Navigation | Separate parent/child text pills and branch connectors are implemented and fixture-tested; final rendered layout must still be captured and inspected. |
-| Cursor | The full-screen owned cursor is live-tested as visible in the current snapshot and fixture-tested for focus/hide restoration; physical pointer/cursor pixels remain unverified. |
+| Cursor | The last Potassium readback (previous bundle generation) showed a visible cursor in a dedicated layer above every Poncho-owned layer; its frame was non-interactive and the native cursor icon was hidden while active. Current-source physical pointer/cursor pixels remain unverified. |
 | Hold actions | The sandy-pastel wash, leading edge, caption and cancel reset are implemented and fixture-tested; physical hold/release and pixels remain unverified. |
-| Keybind list | The live overlay shows current key/chord, mode and active state; its eight rows were present in the current live snapshot. Physical key activation still needs event-path acceptance. |
+| Keybind list | The previous live generation showed the overlay outside the main window; current-source visibility and native keyboard activation still need final-build acceptance. |
+| Floating overlays | Watermark, keybind list and toasts choose clear screen space outside visible Poncho windows and minimized restore handles, then reflow on movement, resize, minimize and restore. Toast overflow queues older entries without advancing their visible durations. Local contracts cover these paths; pixel inspection remains blocked. |
 | Viewports | Drag orbit, wheel zoom, closer fit and ownership cleanup pass focused contracts; physical pointer behavior and rendered avatar framing remain unverified. |
 | Descriptions | Explicit information-i behavior and `SetTooltip` refresh are fixture-tested; verify the real pointer event path and final screenshot. |
 | Media and previews | Audio lifecycle and visual-clone sanitization are fixture-tested; native local asset permissions and actual viewport/audio behavior remain acceptance checks. |
-| Current-source local gate | Pinned Lune 0.11.2 gate passes: 18 Python tests, 14 offline fixture files, 135 integrated core cases, 63 compiled Luau files, and source-generation stability. Exact hashes are in `dist/manifest.json`. |
-| Current-source live UI | Staged build ran in Potassium: `PONCHO_MODEL_READY 92 145 21`; follow-up snapshot reported one root/window, zero overlap/containment findings, zero errors, eight keybind rows and no gameplay calls. A local-player avatar clone is loaded on the hidden 3D-preview page with manual orbit (`AutoRotate = false`). |
+| Current-source local gate | Pinned Lune 0.11.2 gate passes: 19 Python tests, 14 offline fixture files, 140 integrated core cases, 63 compiled Luau files, and source-generation stability. Current hashes and exact report are in `dist/manifest.json`. |
+| Current-source live UI | Not run: final local CI passed, but the subsequent Potassium preflight found the attached client on a different place than the approved baseplate. No current-source stage or load was dispatched. |
+| Prior-generation live UI | `PonchoDemo-Polish-v2` was byte-verified and ran on the approved baseplate, printing `PONCHO_MODEL_READY 92 145 21`; its readback showed one root/window, 145 widgets, visible keybind/watermark clear of the main window, cursor above Poncho-owned layers, zero errors/overlaps/containment, `ReadOnly = true`, and `GameplayCalls = false`. This does not certify the current source hash. |
 | Visual quality | `potagent shot` fails with `no window for process RobloxPlayerBeta`. Pixel review is blocked, not passed. |
 | Publication | PR #1 remains the feature-branch path and stays open. Verify remote checks and fresh review against the exact pushed head; no merge/release is claimed. |
 
@@ -39,7 +41,7 @@ Source and examples are in PR #1; there is no release tag. The repository curren
 
 ## Execution boundary
 
-The user authorized a UI-only preview. The current polished build was staged and executed in the verified Potassium baseplate client; the live model marker and structural snapshot are in `dist/manifest.json`. The host screenshot command still finds no `RobloxPlayerBeta` window, so pixel acceptance remains blocked. Keep the preview open for the user; do not infer physical input or pixel approval from this live snapshot.
+The user authorized a UI-only preview on the baseplate. The prior verified preview is `PonchoDemo-Polish-v2`; its hashes and geometry are historical evidence in `dist/manifest.json`. Before staging the current source, preflight showed the attached Potassium client had switched to another place, so execution stopped and no current-source payload was staged or loaded. A fresh approved baseplate session is needed for current-source live acceptance. The earlier screenshot attempt found no `RobloxPlayerBeta` window; pixel and physical-input acceptance remain pending.
 
 ## Evidence policy
 
@@ -47,4 +49,4 @@ Local Lune fixtures, native Roblox API tests, actual filesystem tests, physical-
 
 ## Runtime scope
 
-Poncho owns its GUI, callbacks, local assets and preview clones. It does not modify gameplay cameras, movement, remotes or anti-cheat state. Collision avoidance applies to cooperating UI or explicitly supplied GUI rectangles, not arbitrary script hooks. Viewport imports must clone and sanitize visual sources rather than mutating the world.
+Poncho owns its GUI, callbacks, local assets and preview clones. It does not modify gameplay cameras, movement, remotes or anti-cheat state. Floating collision checks cover Poncho-owned windows, minimized restore handles and extras, not arbitrary unrelated game UI or script hooks. Viewport imports must clone and sanitize visual sources rather than mutating the world.

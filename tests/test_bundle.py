@@ -1,4 +1,6 @@
 import importlib.util
+import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -49,6 +51,30 @@ class BundleContract(unittest.TestCase):
         current = builder.make_bundle({"Init": "return {Version = 2}"})
         self.assertTrue(verifier.verify(old, {"Init"}, expected=current)["errors"])
         self.assertEqual(verifier.verify(current, {"Init"}, expected=current)["errors"], [])
+
+    def test_manifest_detects_artifact_hash_size_and_readme_drift(self):
+        verifier = load_tool("verify_bundle")
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as directory:
+            root = Path(directory)
+            artifacts = {}
+            for relative in verifier.ARTIFACT_PATHS:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                content = ("artifact:" + relative).encode()
+                path.write_bytes(content)
+                artifacts[relative] = {"SHA256": hashlib.sha256(content).hexdigest(), "Bytes": len(content)}
+            bundle_hash = artifacts["dist/Poncho.luau"]["SHA256"]
+            (root / "README.md").write_text('e.__PONCHO_MODEL_BUNDLE_HASH="' + bundle_hash + '"', encoding="utf-8")
+            manifest_path = root / "dist" / "manifest.json"
+            manifest_path.write_text(json.dumps({"SourceHash": "source", "SourceTreeHash": "tree", "Artifacts": artifacts}), encoding="utf-8")
+            self.assertEqual(verifier.verify_manifest(root, "source", "tree"), [])
+            (root / "dist" / "Poncho.luau").write_text("changed", encoding="utf-8")
+            (root / "README.md").write_text('e.__PONCHO_MODEL_BUNDLE_HASH="' + "0" * 64 + '"', encoding="utf-8")
+            errors = verifier.verify_manifest(root, "current-source", "tree")
+            self.assertIn("manifest source hash is stale", errors)
+            self.assertIn("manifest artifact hash is stale: dist/Poncho.luau", errors)
+            self.assertIn("manifest artifact size is stale: dist/Poncho.luau", errors)
+            self.assertIn("README model bundle hash does not match the current distribution", errors)
 
     def test_contract_builder_fails_if_a_required_suite_is_missing(self):
         builder = load_tool("build_tests")

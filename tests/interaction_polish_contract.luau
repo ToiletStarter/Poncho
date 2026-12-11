@@ -121,7 +121,8 @@ return function(Poncho, context)
             local icon = one.Root:FindFirstChild("TypeIcon")
             assert(icon and icon.Text == "⚠", "warning notification has no caution affordance")
             assert(one.Root:FindFirstChildOfClass("UICorner").CornerRadius.Offset >= 14)
-            local gap = math.abs(one.TargetPosition.Y.Offset - two.TargetPosition.Y.Offset) - two.Root.AbsoluteSize.Y
+            local oneRect, twoRect = one.Root.AbsolutePosition, two.Root.AbsolutePosition
+            local gap = twoRect.Y - (oneRect.Y + one.Root.AbsoluteSize.Y)
             assert(gap >= 16, "notification bubbles crowd one another")
             one:Dismiss(); two:Dismiss()
             assert(#ui.Toast.Entries == 0)

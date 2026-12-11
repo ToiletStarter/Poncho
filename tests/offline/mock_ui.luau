@@ -152,6 +152,11 @@ local function wrap(native)
                 if key == "CurrentCamera" then data.References[key] = value end
             end
             if data.Properties[key] then data.Properties[key]:Fire() end
+            if key == "Parent" or key == "Position" or key == "Size" or key == "AnchorPoint" then
+                for _, absoluteProperty in ipairs({"AbsolutePosition", "AbsoluteSize"}) do
+                    if data.Properties[absoluteProperty] then data.Properties[absoluteProperty]:Fire() end
+                end
+            end
         end,
     })
 end
