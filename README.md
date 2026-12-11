@@ -1,14 +1,30 @@
 # Poncho
 
-Development snapshot: the full feature and visual-polish revision is still in progress. The live preview does not yet demonstrate every requested addition. See [development status and acceptance gates](docs/STATUS.md) for the current scope, unresolved RightShift behavior and execution boundary. Do not treat historical verification below as approval of the unfinished integrated build.
+## Quick start: one-line demo
+
+For the full numbered component catalogue, copy `dist/Poncho.luau` and `examples/Model.luau` into the Potassium workspace folder `PonchoDemo-Polish-v3/` as `Poncho.luau` and `Model.luau`. Run this single line in Potassium:
+
+```lua
+local e=getgenv(); e.__PONCHO_MODEL_BUNDLE_PATH="PonchoDemo-Polish-v3/Poncho.luau"; e.__PONCHO_MODEL_BUNDLE_HASH="e127a4fbdefb0275a38d70fffc413b000c6c31d334a2530e1874d929be9d690d"; loadstring(readfile("PonchoDemo-Polish-v3/Model.luau"))()
+```
+
+The demo opens on Catalogue and keeps the UI available for browsing. To build your own interface, import the library in one line and use the builder API:
+
+```lua
+local Poncho = loadstring(readfile("PonchoDemo-Polish/Poncho.luau"))()
+local ui = Poncho.new({Name = "My UI", RequirePotassium = true})
+local window = ui:CreateWindow({Title = "My UI"})
+local section = window:Tab({Name = "Main"}):Section({Name = "Controls"})
+section:Toggle({Name = "Enabled", Default = false})
+```
+
+The current source bundle hash is `e127a4fbdefb0275a38d70fffc413b000c6c31d334a2530e1874d929be9d690d`. The last verified live preview was the earlier `PonchoDemo-Polish-v2` generation (92 samples, 145 widgets, 21 palette tokens) on the approved baseplate; its layout readback showed the floating panels clear of the main window and the cursor above Poncho-owned UI. The current bundle has passed local CI but was not staged or executed: the attached Potassium client had switched away from the approved baseplate, so live work stopped. Screenshot capture on the prior preview failed with `no window for process RobloxPlayerBeta`; current-generation pixels and physical input remain unverified. PR #1 remains open; no release or LICENSE is published.
 
 ## 2.1 release-candidate architecture
 
-A Potassium-oriented Luau interface library. Develop the modular files in `src/`; distribute only `dist/Poncho.luau`.
+Poncho is a Potassium-oriented Luau UI library with 20 modular source modules and a deterministic one-file distribution. Develop in `src/`; distribute only `dist/Poncho.luau`. PR #1 remains open and unmerged. Local, remote, native and visual acceptance are tracked separately in [development status](docs/STATUS.md) and [verification](VERIFICATION.md).
 
-Potassium-native release candidate with an audited modular core, one-file distribution, Graphite/Slate appearances and optional responsive sidebar navigation. The earlier pointer failures are repaired. See `VERIFICATION.md` for exact tested generations and remaining physical-input/pixel gates; a visual 10/10 is not inferred from construction or compilation.
-
-The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. Graphite and Slate offer the new dark-dashboard direction; Mono, Sky and Warm remain available. RightShift toggles visibility; Ctrl+P opens control search.
+The default is a 440 × 660 portrait window with neutral near-black surfaces, off-white text, Builder Sans medium/semibold typography, restrained borders, rounded controls and compact monochrome window controls. All 14 palettes are listed under [Appearance](docs/API.md#style-and-appearance). RightShift is the default visibility binding and Ctrl+P opens titlebar control search. Physical RightShift acceptance remains a separate final gate; dispatcher-only checks do not certify it.
 
 ## Load one file
 
@@ -49,7 +65,7 @@ Handles expose `Set(value, silent)`, `Get()`, `OnChanged(callback)`, `SetVisible
 - Button: `Callback`, optional `HoldDuration`, or `DoubleAction = {Window = 0.28, Callback = ...}`. The single action waits for the double-click window; both actions do not fire together. `Activate()` exercises the same action logic programmatically.
 - Slider: `Min`, `Max`, positive `Step`, `Decimals`, `Suffix`, and numeric entry. Values are finite, snapped and clamped. Equal endpoints are supported.
 - Dropdown: `Options`, `Default`, `Search`, and `Multi`. `Open()`, `Close()`, `SetOptions(list)`, `Add(value)`, and `Remove(value)` are available. Invalid selections are rejected and multi-values are deduplicated.
-- ColorPicker: live HSV matrix, hue and alpha tracks, RGB entry, hex entry, selection cursors, and preview. Accepts `Color3`, `#RGB`, `#RRGGBB`, or `{R, G, B, A}` with normalized channels. `Get()` returns the normalized record; `GetColor()` returns `Color3`.
+- ColorPicker: radial HSV wheel, saturation/value/alpha tracks, an immediately visible hex entry, expandable RGB/alpha controls, selection markers and preview. Accepts `Color3`, `#RGB`, `#RRGGBB`, or `{R, G, B, A}` with normalized channels. `Get()` returns the normalized record; `GetColor()` returns `Color3`.
 - Keybind: activation semantics described below.
 - Input: `Placeholder`, `MultiLine`, `MaxLength`, and `Validate(text) -> valid, reason`.
 - Label / Warning: wrapping text with status/error roles; not duplicate labels over a second title.
@@ -80,7 +96,7 @@ bind:SetKeybind({Key = Enum.KeyCode.K, Modifiers = {Enum.KeyCode.LeftControl}})
 bind:SetMode("Toggle")
 ```
 
-`Toggle` changes state on a genuine press. `Hold` activates on press and releases on key-up, focus loss, disabling, rebinding, or destruction. `Always` is active without needing a key; `Disabled` never activates. Processed input and text focus suppress normal activation without swallowing a required hold release.
+`Toggle` changes state on a genuine press. `Hold` activates on press and releases on key-up, focus loss, disabling, rebinding, or destruction. `Always` is active without needing a key; `Disabled` never activates. Processed input and text focus suppress normal activation without swallowing a required hold release. `ui:CreateKeybindList()` shows each eligible binding's name, chord/key, mode, and live ON/OFF state in an owned overlay.
 
 - Left-click a keybind field to capture; right-click for capture, mode, clear, and value actions.
 - Escape cancels capture. Backspace/Delete clears it. A capture times out after eight seconds.
@@ -94,7 +110,7 @@ bind:SetMode("Toggle")
 
 Windows have `Tab`, `CreateSubWindow`, `SetVisible`, `SetMinimized`, `SetExpanded`, `Focus`, `Serialize`, `Restore`, and `Destroy`. `Id` provides a stable persistence key; otherwise Name/Title is used. Startup `Position` follows the original centered-position convention; saved geometry stores the resolved top-left position.
 
-The triangle grip has a larger transparent hit area. Resizing keeps the top-left corner fixed and converts pointer delta by the effective UI scale. Dragging owns one input gesture and interpolates toward one target instead of creating a tween per mouse movement. Release outside the control or focus loss ends the gesture. Minimize keeps the titlebar in place and restores the current size.
+The triangle grip has a larger transparent hit area. Resizing keeps the top-left corner fixed and converts pointer delta by the effective UI scale. Dragging owns one input gesture and interpolates toward one target instead of creating a tween per mouse movement. Release outside the control or focus loss ends the gesture. Minimize hides the entire window, preserves geometry and offers an owned restore handle; it does not leave a rolled-up titlebar.
 
 `tab:SubTab({Name = ...})` creates an independently owned subsection. Direct tab sections and the selected subtab are laid out without overlapping navigation. Tabs use measured widths, horizontal overflow and one shared active indicator. Focus changes do not flatten descendant ZIndex values.
 
@@ -121,15 +137,15 @@ local sequence = ui:Sequence({
 sequence:Cancel()
 local parallax = ui:Parallax(frame, {Range = 4, Rotation = 1})
 parallax:Disconnect()
-local orbit = ui:Orbit(viewportFrame, model, {Radius = 6, Speed = 0.8})
+local orbit = ui:Orbit(viewportFrame, model, {Distance = 4})
 orbit:Stop()
 ```
 
-Springs support scalar, Vector2, Vector3, Color3 and UDim2 values. Each native tween owns its complete goal set: an overlapping replacement cancels that composite tween as a unit. Use separate `Animate` calls for properties that need independent cancellation; springs are property-scoped. External replacement cancels an owning sequence. Sequences cancel their current waits/tweens and do not run later callbacks after cancellation; callback failure cancels the sequence, records `controller.Error`, and reaches the runtime error sink. Parallax restores its owned position/rotation; Orbit preserves caller-owned models/cameras and removes only its created camera/clone.
+Springs support scalar, Vector2, Vector3, Color3 and UDim2 values. Each native tween owns its complete goal set: an overlapping replacement cancels that composite tween as a unit. Use separate `Animate` calls for properties that need independent cancellation; springs are property-scoped. External replacement cancels an owning sequence. Sequences cancel their current waits/tweens and do not run later callbacks after cancellation; callback failure cancels the sequence, records `controller.Error`, and reaches the runtime error sink. Parallax restores its owned position/rotation; Orbit preserves caller-owned models/cameras and removes only its created camera/clone. `ui:Orbit` is manual by default: drag the preview to rotate and use the wheel to zoom; set `AutoRotate = true` only when continuous rotation is wanted.
 
-The centered loader is presentation, not a fabricated loading percentage. Rain is confined to its inset loader area and is destroyed with the loader. `Intro = false`, `Rain = false`, and reduced motion are supported.
+The centered loader is rain-free, with a dark textured progress track, white fill and simulated 2D light spill. Duration mode is presentation, not fabricated measured work. Use `PlayIntro({Manual = true})`, `SetIntroProgress(value, text, instant)` and `FinishIntro()` for actual progress; reduced motion is supported.
 
-Notifications use a black surface, inset white duration rail, and a fixed red dismiss button. Normal entries are capped at three; priority entries bypass that cap. `Duration = 0` makes a notification persistent until dismissed. Toast height follows its text rather than clipping every message into a fixed-height card.
+Notifications use a black surface, inset white duration rail, and a fixed red dismiss button. Normal entries are capped at three; priority entries bypass that cap. `Duration = 0` makes a notification persistent until dismissed. Toast height follows its text rather than clipping every message into a fixed-height card. Toasts choose a clear viewport position around visible Poncho windows, minimized-window restore handles and floating extras. When the stack exceeds available space, the newest fitting entries are shown and older entries wait with their duration paused; when no toast fits at all, the whole stack waits until space opens.
 
 ## Configuration and settings
 
@@ -189,12 +205,12 @@ end)
 subscription:Disconnect()
 ```
 
-- `GetWidget(flag)` returns the live handle. `GetFlag(flag)` and `OnFlagChanged` use its live value type, not a Toggle's persisted keybind envelope. `SetFlag(flag, value, silent)` uses the widget's real validator/setter and rejects unknown flags.
+- `GetWidget(flag)` returns the live handle or nil; `GetFlag(flag)` returns a live value or cached loaded/config value (possibly nil); `OnFlagChanged(flag, callback)` may subscribe before registration; `SetFlag(flag, value, silent)` requires a live registered widget and rejects unknown flags. Getters preserve the widget's live value type, not a Toggle's persisted keybind envelope.
 - `DependsOn(flag, expected)` accepts an exact value or predicate, defaults to `true`, and ANDs multiple dependencies. Internal updates include silent setters and profile commits. Destroying a source flag reevaluates dependents. `ClearDependencies()` removes the observer and restores the caller's explicit visibility choice.
 - `CreateScope()` creates a child cleanup scope. Give it connections, tasks or handles; manual destruction and library unload both release it. `OnUnload(callback)` registers owned cleanup and returns its scope.
 - `SessionKey` defaults to `__PONCHO`; distinct keys isolate independent consumers. `SessionKey = false` explicitly disables singleton replacement. Do not delete arbitrary GUI roots instead of unloading their owners.
 - `RegisterContextAction(name, callback, {AppliesTo = predicate})` returns an idempotent removal token. Adopt it into a scope. Unregistration closes the stale popup, and callback/filter errors reach library diagnostics.
-- `SetAppearance("Graphite" | "Slate" | "Classic")` selects coherent palette/density/radius/borders. `SetTheme` and `SetStyle` remain individually available. Theme imports validate the entire patch, skip unchanged values and deliver one `Theme.Changed` notification per batch; a batch notification has no single role name.
+- `SetAppearance` selects a coherent palette/density/radius/border preset from Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, Nord, Rose, Crimson, Forest, Amber or Violet (`Classic` aliases compact Mono). `SetTheme` and `SetStyle` remain individually available. Theme imports validate the entire patch, skip unchanged values and deliver one `Theme.Changed` notification per batch; a batch notification has no single role name.
 - `window:SetNavigation("Sidebar" | "Tabs")` reuses the same tabs/pages and preserves selection. Sidebars fall back to tabs at narrow widths. Navigation is included in window persistence.
 - `WindowControls = "TrafficLights"` opts into the older colored dots; compact monochrome controls are the default.
 - Labels and warnings without an explicit `Height` use wrapped text measurement. `SetTooltip` refreshes the current tooltip immediately.
@@ -202,14 +218,28 @@ subscription:Disconnect()
 - `Capabilities()` reports executor/version and optional UI-related capabilities. Existence does not imply that a particular operation is permitted. Missing clipboard read uses a real text editor rather than a fake paste button.
 - `Layout:Snapshot()` exposes bounded measurement-cache work. Preset changes batch observer work; this is not an FPS claim.
 
-Run `examples/Showcase.luau` with `Poncho.luau` in the executor workspace. It demonstrates real UI state, profiles, search, navigation, bindings, conditional controls, notifications and motion without gameplay mutations. For full visual critique, `examples/Model.luau` is the single-column numbered component catalogue, with Palette tokens, Navigation, Settings and Critique notes pages. Its default loader reads `poncho-model/Poncho.luau`; stage the model beside that exact bundle and run `loadstring(readfile("poncho-model/Model.luau"))()`. Base-layout rows/sections are checked for overlap and containment; interactive popups remain intentionally transient. See `STYLE.md`, `POTASSIUM.md` and `AUDIT.md` for the visual direction, integration boundary and full audit.
+Run `examples/Showcase.luau` with `Poncho.luau` in the executor workspace. It demonstrates real UI state, profiles, search, navigation, bindings, conditional controls, notifications and motion without gameplay mutations. For full visual critique, `examples/Model.luau` is the single-column numbered component catalogue with Palette tokens, Navigation, Settings and Critique notes pages. The Model reads `getgenv().__PONCHO_MODEL_BUNDLE_PATH` (default `poncho-model/Poncho.luau`); the one-line Potassium demo command and staging layout are at the top of this README.
+
+## Current QoL components
+
+Descriptions are information-i-only; normal option/row/control hover does not open them. Hover changes contrast without moving buttons. Sliders grow the drag thumb, timed buttons use a warm sandy hold wash with a readable progress caption, and dropdowns unfold by clipped height from the field. Sidebar selection uses separate text-sized parent/child pills with tree connectors, never an enclosing group bubble.
+
+All palettes are available through Settings and `SetAppearance`: Poncho, Mono, Graphite, Slate, Sky, Warm, Obsidian, Paper, Nord, Rose, Crimson, Forest, Amber and Violet. Settings also edits background transparency, accent/window colors, density, radius, border intensity, scale and motion. `Classic` remains a compact appearance alias.
+
+Owned extras are available through `SetCursor`, `CreateWatermark`, `CreateKeybindList`, `CreateDevTools`, `CreateImage`, `CreateAudio` and `CreateViewport`. Image/Viewport also support `section:Widget("Image" | "Viewport", options)`. The component model enables the black/white cursor and demonstrates every extra.
+
+Images/audio accept permitted Roblox IDs and workspace-local files. Direct HTTP/YouTube/HTML links fail explicitly; no media scraping or fake playback is provided. Audio stops on hide, failed reload and destruction. Preview imports clone explicit player Characters/Models/BaseParts, strip scripts, cap descendants and sanitize physics without changing source/world/gameplay cameras.
+
+Confirmation centers on its owner GUI with owner-sized dimming and rounded red/green hoverable buttons. `Warn(options)` requires explicit acceptance before its callback. Notifications use separated rounded bubbles and semantic warning/caution icons. `BackgroundTransparency` controls the window backing. Watermarks and keybind lists avoid visible Poncho windows, minimized restore handles and one another, adapting to window movement and resize; toasts follow the same unobstructed-area policy. When no safe area exists, floating panels or toasts wait hidden and return when space opens. Window placement only avoids cooperating rectangles or explicit `AvoidGui`, not arbitrary script hooks.
+
+Read the [detailed API reference](docs/API.md), [theming and tokens](docs/THEMING.md), [component APIs and limits](docs/COMPONENTS.md), [Potassium adapter compatibility](docs/POTASSIUM.md), [portable CI and evidence levels](docs/TESTING.md), and [current acceptance status](docs/STATUS.md).
 
 ## Reproducible local gate
 
 ```text
 python tools/bundle.py
 python tools/build_tests.py
-python tools/check.py
+python tools/ci.py --require-compiler
 ```
 
 Both builders support read-only `--check`. The verifier checks exact generated body equality, not only module names. Missing requested contract files and unknown suite names fail closed. `check.py` runs offline behavior, bundle-tool tests, source-boundary scans and native compilation, writes a per-generation JSON report, and fails if the source changed during the run. Live acceptance remains a separate step with a fresh run ID and matching staged hashes.

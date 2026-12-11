@@ -1,0 +1,153 @@
+{
+  "Version": "2.1.0-rc.3",
+  "GeneratedUTC": "2026-12-11T04:21:03Z",
+  "SourceHash": "b571628f564a2c9d0d3a436812d0d43ebf1b24f8e2834c07782a2e9abf9cbb2f",
+  "SourceTreeHash": "683f6bad940e3de31572b506efb826e1fd2125d59f76d55109d381a16b6bae15",
+  "Modules": 20,
+  "Local": {
+    "Passed": true,
+    "Command": "python tools/bundle.py && python tools/build_tests.py && python tools/ci.py --lune C:/Users/shroo/AppData/Local/hermes/cache/scratch/poncho-ci-toolchain/lune-windows/lune.exe --compiler C:/Users/shroo/lc.exe --compiler-mode lc --require-compiler",
+    "StagesPassed": 82,
+    "CompiledFiles": 63,
+    "PythonTests": 19,
+    "OfflineFixtureFiles": 14,
+    "IntegratedCoreFixtures": {
+      "Passed": 140,
+      "Failed": 0
+    },
+    "ModelFixture": {
+      "Samples": 92,
+      "Widgets": 144,
+      "PaletteTokens": 21,
+      "CursorEnabled": true,
+      "InfoOnly": true,
+      "MainOverlayGeometry": true,
+      "MinimizedReloadRestored": true,
+      "OwnedCleanup": true
+    },
+    "ReviewFixFocusedResults": {
+      "ConfigEdges": "16/0",
+      "CoreReview": "16/0",
+      "PopupReview": "7/0",
+      "WindowContract": "12/0",
+      "OfflineDispatcher": "13/0",
+      "Extras": "19/0",
+      "ModelGeometry": "passed"
+    },
+    "Lune": "0.11.2 pinned CI toolchain",
+    "Compiler": "lc.exe --null"
+  },
+  "Native": {
+    "LiveExecution": {
+      "Status": "prior-generation UI-only component model executed on the approved baseplate",
+      "PlaceId": 123974602339071,
+      "ReadinessMarker": "PONCHO_MODEL_READY 92 145 21",
+      "Snapshot": {
+        "BundleHash": "a7a479e8c283e3e8b2bbd04a0e0eec9e41ae7aa03e22912653f38289f6a0495c",
+        "SourceHash": "cfaf21dd879a100c1c6c6abf7a410e1acd65aa7054bfb8028b6a6216e3e6405",
+        "Roots": 1,
+        "Windows": 1,
+        "Widgets": 145,
+        "Samples": 92,
+        "PaletteTokens": 21,
+        "OverlapCount": 0,
+        "ContainmentCount": 0,
+        "Errors": 0,
+        "ActivePage": "Catalogue",
+        "Navigation": "Sidebar",
+        "CursorVisible": true,
+        "CursorLayer": "Cursor",
+        "CursorAboveOwnedLayers": true,
+        "CursorActive": false,
+        "CursorSelectable": false,
+        "CursorZIndex": 100,
+        "GuiDisplayOrder": 100,
+        "Viewport": {
+          "Width": 2560,
+          "Height": 1440
+        },
+        "MainWindow": {
+          "X": 866,
+          "Y": 190,
+          "Width": 900,
+          "Height": 900
+        },
+        "KeybindList": {
+          "Visible": true,
+          "X": 2328,
+          "Y": 12,
+          "Width": 220,
+          "Height": 334,
+          "OverlapsMainWindow": false
+        },
+        "Watermark": {
+          "Visible": true,
+          "X": 12,
+          "Y": 1400,
+          "Width": 113,
+          "Height": 28,
+          "OverlapsMainWindow": false
+        },
+        "NativeCursorVisible": false,
+        "ReadOnly": true,
+        "GameplayCalls": false
+      }
+    },
+    "PriorVerifiedStagedPackage": {
+      "WorkspaceRelativePath": "PonchoDemo-Polish-v2",
+      "SourceTreeHash": "2eb27cc2e2738d6e8c6b53117be695af12412a3b7d58ed9f6110928c9e1a179a",
+      "FilesMatchLocalArtifactsAtExecution": true,
+      "Poncho.luau": {
+        "SHA256": "a7a479e8c283e3e8b2bbd04a0e0eec9e41ae7aa03e22912653f38289f6a0495c",
+        "Bytes": 445261
+      },
+      "Model.luau": {
+        "SHA256": "e69df460481ff3f2c5c317d91b481ca3c5d92bf6d8da45aa1bd28c864df4a237",
+        "Bytes": 32761
+      }
+    },
+    "CurrentSourceExecution": {
+      "Status": "not executed",
+      "Reason": "preflight found the attached client on a different place than the approved baseplate; no current-source files were staged or loaded"
+    },
+    "PhysicalInput": "pending real-input acceptance",
+    "Pixels": "blocked: screenshot failed: ERROR: no window for process RobloxPlayerBeta"
+  },
+  "Review": {
+    "InitialReviewCommit": "98c5cb2",
+    "InitialInlineComments": 66,
+    "InitialReconciledLocally": true,
+    "FollowUpReviewHead": "a698af369238344e329f06af4e2a348c296a21dd",
+    "FollowUpInlineComments": 25,
+    "FollowUpFindingsFixed": true,
+    "CurrentPolishReview": "fresh review required for new head"
+  },
+  "Publication": {
+    "Repository": "https://github.com/ToiletStarter/Poncho",
+    "Branch": "feat/qol-polish",
+    "PR": 1,
+    "State": "development candidate; PR open; no merge or release claimed"
+  },
+  "Artifacts": {
+    "dist/Poncho.luau": {
+      "SHA256": "e127a4fbdefb0275a38d70fffc413b000c6c31d334a2530e1874d929be9d690d",
+      "Bytes": 446394
+    },
+    "dist/PonchoContracts.luau": {
+      "SHA256": "b9c25b7ad2170620fce6f94a7e5c8fbbeb3d1c3af5bea8a12d47fbaba0dd2680",
+      "Bytes": 725540
+    },
+    "examples/Model.luau": {
+      "SHA256": "e69df460481ff3f2c5c317d91b481ca3c5d92bf6d8da45aa1bd28c864df4a237",
+      "Bytes": 32761
+    },
+    "examples/Showcase.luau": {
+      "SHA256": "1709a7cffb6bf996c0d73218a61f307a7fbe84a89a18f9775d65a6b22220fa16",
+      "Bytes": 6996
+    },
+    "tests/smoke.luau": {
+      "SHA256": "45776786e15e91211e5696af40ecc37280929787ecf4b6ec564f8ae81f6a4707",
+      "Bytes": 9171
+    }
+  }
+}
