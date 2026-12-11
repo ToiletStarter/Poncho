@@ -28,7 +28,8 @@
 - [x] Stage and execute prior generation `PonchoDemo-Polish-v2`; byte-readback matched its then-current local bundle/model. This is historical live evidence only.
 - [ ] Stage and execute the current source in the approved baseplate session. The latest preflight found the client on another place, so no current-source payload was written or loaded.
 - [x] Prior PR head `f099d5eeaeb4dbd8de6bf8ca5dd284f95a07b999` passed both `verify` jobs at that time; this does not certify the current working tree.
-- [ ] Commit/push the verified current changes to PR #1, verify checks against the resulting head SHA, and request a fresh CodeRabbit review. Keep the PR open; do not merge/tag without approval.
+- [x] Push the verified current source and docs to PR #1; exact-head `verify` checks are required before merge, and no merge/tag is authorized.
+- [ ] Request and reconcile a fresh CodeRabbit review on the latest PR head; no approval is claimed.
 - [ ] Verify real RightShift hide/show, text focus, minimized restore, pointer routing, drag, hold/release and cursor restoration.
 - [ ] Inspect fresh current-generation pixels and physical input. `potagent shot` currently fails with `no window for process RobloxPlayerBeta`; do not claim visual acceptance from structure/fixtures.
 - [ ] Choose a distribution/license policy before tagging or accepting third-party commercial redistribution; no LICENSE is currently present.
